@@ -168,6 +168,7 @@ function MachineModeProbe({
       <MachineModeSections
         threads={threads}
         effectivePinnedThreadIds={new Set()}
+        includeArchived={false}
         status="ready"
         showPinnedSection={false}
         pinnedSection={{ label: "Pinned", content: null }}

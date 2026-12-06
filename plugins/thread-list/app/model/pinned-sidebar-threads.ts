@@ -16,6 +16,7 @@ interface PinnedSidebarState {
 
 interface BuildPinnedSidebarStateArgs {
   groupEnvironmentThreads?: boolean;
+  includeHidden?: boolean;
   threads: readonly SidebarThread[];
 }
 
@@ -102,6 +103,7 @@ function getPinnedItemThread(item: ProjectThreadItem): SidebarThread {
 
 export function buildPinnedSidebarState({
   groupEnvironmentThreads = false,
+  includeHidden = false,
   threads,
 }: BuildPinnedSidebarStateArgs): PinnedSidebarState {
   const explicitlyPinnedThreads = threads.filter(
@@ -139,6 +141,7 @@ export function buildPinnedSidebarState({
     effectivePinnedThreads,
     compareStandardThreads,
     groupEnvironmentThreads,
+    includeHidden,
   ).map((item) => sortEnvironmentGroupNodes(item, comparePinnedRoots));
   rootItems.sort((left, right) =>
     comparePinnedRoots(getPinnedItemThread(left), getPinnedItemThread(right)),

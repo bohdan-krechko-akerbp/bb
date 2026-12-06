@@ -1,11 +1,13 @@
 import { useEffect, useMemo, useRef } from "react";
 import { useAtomValue, useSetAtom } from "jotai";
 import type { SidebarThread } from "../model/sidebar-thread.js";
-import { NO_MACHINE_GROUP_KEY } from "../model/machine-thread-groups.js";
+import { resolveSidebarMachineKey } from "../model/machine-thread-groups.js";
 import { buildPinnedSidebarState } from "../model/pinned-sidebar-threads.js";
 import {
   CHRONOLOGICAL_CONTAINER_ID,
   resolveSidebarProjectId,
+  selectSidebarVisibleThreads,
+  sidebarLifecycleSelection,
 } from "../model/project-thread-groups.js";
 import { sectionKeyForThreadSection } from "../model/section-keys.js";
 import type { CollapsibleSidebarSectionId } from "../model/sidebar-section-id.js";
@@ -19,14 +21,18 @@ import {
   revealSidebarSectionIdsAtom,
   revealThreadSectionKeysAtom,
   sidebarOrganizationModeAtom,
+  sidebarThreadLifecyclesAtom,
 } from "../preferences/atoms.js";
 import { usePreferencesReady } from "../preferences/PreferencesSync.js";
 import { useExpandThreadAncestors } from "./useReadStatusGrouping.js";
+
+const EMPTY_THREAD_BY_ID: ReadonlyMap<string, SidebarThread> = new Map();
 
 interface ThreadSidebarExpansionArgs {
   organizationMode: SidebarOrganizationMode;
   isPinned: boolean;
   thread: SidebarThread;
+  threadById?: ReadonlyMap<string, SidebarThread>;
   sidebarProjectId: string;
   personalProjectId: string | null;
 }
@@ -42,6 +48,7 @@ export function getThreadSidebarExpansion({
   organizationMode,
   isPinned,
   thread,
+  threadById = EMPTY_THREAD_BY_ID,
   sidebarProjectId,
   personalProjectId,
 }: ThreadSidebarExpansionArgs): ThreadSidebarExpansion {
@@ -51,7 +58,7 @@ export function getThreadSidebarExpansion({
 
   if (organizationMode === "machine") {
     return {
-      machineKey: thread.host?.id ?? NO_MACHINE_GROUP_KEY,
+      machineKey: resolveSidebarMachineKey(thread, threadById),
     };
   }
 
@@ -72,7 +79,7 @@ export function getThreadSidebarExpansion({
 
 export function useSidebarThreadReveal(): void {
   const { threadId: routedThreadId } = useBbContext();
-  const { status, projects, personalProject } = useSidebarData();
+  const { status, projects, personalProject, archived } = useSidebarData();
   const preferencesReady = usePreferencesReady();
   const threads = useMemo<SidebarThread[]>(
     () => projects.flatMap((project) => project.threads),
@@ -84,6 +91,7 @@ export function useSidebarThreadReveal(): void {
     threadsReady: status === "ready",
     preferencesReady,
     personalProjectId: personalProject?.id ?? null,
+    includeHidden: archived !== null,
   });
 }
 
@@ -190,6 +198,7 @@ export function resolveThreadRevealExpansion({
     organizationMode,
     isPinned: effectivePinnedThreadIds.has(thread.id),
     thread,
+    threadById,
     sidebarProjectId: resolveSidebarProjectId(thread, threadById),
     personalProjectId,
   });
@@ -202,6 +211,7 @@ interface SidebarThreadRevealInputs {
   threadsReady: boolean;
   preferencesReady: boolean;
   personalProjectId: string | null;
+  includeHidden: boolean;
 }
 
 function useSidebarThreadRevealCore({
@@ -210,8 +220,14 @@ function useSidebarThreadRevealCore({
   threadsReady,
   preferencesReady,
   personalProjectId,
+  includeHidden,
 }: SidebarThreadRevealInputs): void {
   const organizationMode = useAtomValue(sidebarOrganizationModeAtom);
+  const threadLifecycles = useAtomValue(sidebarThreadLifecyclesAtom);
+  const lifecycleSelection = useMemo(
+    () => sidebarLifecycleSelection(threadLifecycles),
+    [threadLifecycles],
+  );
   const expandThreadAncestors = useExpandThreadAncestors();
   const revealEnvironmentIds = useSetAtom(revealEnvironmentIdsAtom);
   const revealProjectIds = useSetAtom(revealProjectIdsAtom);
@@ -223,8 +239,21 @@ function useSidebarThreadRevealCore({
     [threads],
   );
   const effectivePinnedThreadIds = useMemo(
-    () => buildPinnedSidebarState({ threads }).effectivePinnedThreadIds,
-    [threads],
+    () =>
+      buildPinnedSidebarState({ includeHidden, threads })
+        .effectivePinnedThreadIds,
+    [includeHidden, threads],
+  );
+  const visibleThreadIds = useMemo(
+    () =>
+      new Set(
+        selectSidebarVisibleThreads(
+          threads,
+          includeHidden,
+          lifecycleSelection,
+        ).map((thread) => thread.id),
+      ),
+    [includeHidden, lifecycleSelection, threads],
   );
   const revealState = useRef(INITIAL_SIDEBAR_THREAD_REVEAL_STATE);
 
@@ -238,7 +267,7 @@ function useSidebarThreadRevealCore({
     revealState.current = step.state;
     for (const threadId of step.revealIds) {
       const thread = threadById.get(threadId);
-      if (!thread || thread.isHidden) {
+      if (!thread || !visibleThreadIds.has(thread.id)) {
         continue;
       }
       const { threadIdsToExpand, environmentIdsToExpand, expansion } =
@@ -273,9 +302,11 @@ function useSidebarThreadRevealCore({
     threadsReady,
     preferencesReady,
     personalProjectId,
+    includeHidden,
     organizationMode,
     threads,
     threadById,
+    visibleThreadIds,
     effectivePinnedThreadIds,
     expandThreadAncestors,
     revealEnvironmentIds,

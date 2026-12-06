@@ -36,7 +36,10 @@ import {
 import { useThreadActions } from "@/components/thread/ThreadActionsProvider";
 import { useRetiredSidebarEnvironmentPullRequest } from "./retired-sidebar-pull-request";
 import { useHosts } from "@/hooks/queries/host-queries";
-import { useArchivedThreads } from "@/hooks/queries/thread-queries";
+import {
+  useAllArchivedThreads,
+  useSidebarParentAnchors,
+} from "@/hooks/queries/thread-queries";
 import { useSidebarNavigation } from "@/hooks/queries/sidebar-navigation-query";
 import {
   usePinThread,
@@ -60,6 +63,51 @@ const EMPTY_THREADS: readonly PluginSidebarThread[] = [];
 const EMPTY_PROJECTS: readonly PluginSidebarProject[] = [];
 const EMPTY_SECTIONS: readonly PluginSidebarSection[] = [];
 const EMPTY_HOST_NAMES: ReadonlyMap<string, string> = new Map();
+const EMPTY_ENTRY_MAP: ReadonlyMap<string, ThreadListEntry> = new Map();
+const EMPTY_PARENT_IDS: readonly string[] = [];
+
+function collectUnresolvedParentIds(
+  primary: ReadonlyMap<string, ThreadListEntry>,
+  knownInMemory: ReadonlyMap<string, ThreadListEntry>,
+): readonly string[] {
+  const unresolved = new Set<string>();
+  for (const thread of primary.values()) {
+    const visited = new Set<string>([thread.id]);
+    let parentId = thread.parentThreadId;
+    while (parentId !== null) {
+      if (visited.has(parentId)) break;
+      visited.add(parentId);
+      const parent = knownInMemory.get(parentId);
+      if (parent === undefined) {
+        unresolved.add(parentId);
+        break;
+      }
+      parentId = parent.parentThreadId;
+    }
+  }
+  if (unresolved.size === 0) return EMPTY_PARENT_IDS;
+  return [...unresolved].sort();
+}
+
+function selectThreadsWithLiveAncestors(
+  primary: ReadonlyMap<string, ThreadListEntry>,
+  availableAncestors: ReadonlyMap<string, ThreadListEntry>,
+): Map<string, ThreadListEntry> {
+  const selected = new Map(primary);
+  for (const thread of primary.values()) {
+    const visited = new Set<string>([thread.id]);
+    let parentId = thread.parentThreadId;
+    while (parentId !== null) {
+      if (visited.has(parentId)) break;
+      visited.add(parentId);
+      const parent = availableAncestors.get(parentId);
+      if (parent === undefined) break;
+      selected.set(parent.id, parent);
+      parentId = parent.parentThreadId;
+    }
+  }
+  return selected;
+}
 
 const hostNamesByHosts = new WeakMap<
   readonly Host[],
@@ -118,26 +166,72 @@ export function useSidebarThreads(
   const lifecycles = options?.experimental_lifecycles;
   const active = !lifecycles?.length || lifecycles.includes("active");
   const includeArchived = lifecycles?.includes("archived") ?? false;
-  const archived = useArchivedThreads({}, { enabled: includeArchived });
-  const fetchArchivedPage = archived.fetchNextPage;
-  const fetchNextPage = useCallback(async () => {
-    await fetchArchivedPage();
-  }, [fetchArchivedPage]);
+  const archived = useAllArchivedThreads({ enabled: includeArchived });
+  const fetchNextPage = useCallback(async () => {}, []);
+  const query = useSidebarNavigation();
+  const data = query.data;
+  const { data: hosts } = useHosts();
+  const hostNamesById = hostNamesFor(hosts);
+  const titleResources = useThreadTitleMentionResources();
+  const anchorSelection = useMemo(() => {
+    if (data === undefined) {
+      return {
+        knownInMemory: EMPTY_ENTRY_MAP,
+        primary: EMPTY_ENTRY_MAP,
+        unresolvedParentIds: EMPTY_PARENT_IDS,
+      };
+    }
+    const primary = new Map<string, ThreadListEntry>();
+    const knownInMemory = new Map<string, ThreadListEntry>();
+    if (includeArchived) {
+      for (const thread of archived.data ?? []) {
+        knownInMemory.set(thread.id, thread);
+        if (thread.archivedAt !== null) primary.set(thread.id, thread);
+      }
+    }
+    for (const project of [...data.projects, data.personalProject]) {
+      for (const thread of project.threads) {
+        knownInMemory.set(thread.id, thread);
+        if (active && thread.archivedAt === null) {
+          primary.set(thread.id, thread);
+        }
+      }
+    }
+    return {
+      knownInMemory,
+      primary,
+      unresolvedParentIds: collectUnresolvedParentIds(primary, knownInMemory),
+    };
+  }, [active, archived.data, data, includeArchived]);
+  const parentAnchors = useSidebarParentAnchors(
+    anchorSelection.unresolvedParentIds,
+    {
+      enabled:
+        data !== undefined &&
+        (!includeArchived || archived.data !== undefined) &&
+        anchorSelection.unresolvedParentIds.length > 0,
+    },
+  );
+  const anchorsPending =
+    includeArchived &&
+    archived.data !== undefined &&
+    anchorSelection.unresolvedParentIds.length > 0 &&
+    parentAnchors.data === undefined &&
+    !parentAnchors.isLoadingError;
   const archiveState = useMemo<
     PluginSidebarThreadsState["experimental_archived"]
   >(
     () =>
       includeArchived
         ? {
-            status:
-              archived.data !== undefined
+            status: archived.isLoadingError
+              ? "error"
+              : archived.data !== undefined && !anchorsPending
                 ? "ready"
-                : archived.isLoadingError
-                  ? "error"
-                  : "loading",
-            hasNextPage: archived.hasNextPage,
-            isFetchingNextPage: archived.isFetchingNextPage,
-            isFetchNextPageError: archived.isFetchNextPageError,
+                : "loading",
+            hasNextPage: false,
+            isFetchingNextPage: false,
+            isFetchNextPageError: false,
             fetchNextPage,
           }
         : null,
@@ -145,17 +239,10 @@ export function useSidebarThreads(
       includeArchived,
       archived.data,
       archived.isLoadingError,
-      archived.hasNextPage,
-      archived.isFetchingNextPage,
-      archived.isFetchNextPageError,
+      anchorsPending,
       fetchNextPage,
     ],
   );
-  const query = useSidebarNavigation();
-  const data = query.data;
-  const { data: hosts } = useHosts();
-  const hostNamesById = hostNamesFor(hosts);
-  const titleResources = useThreadTitleMentionResources();
 
   return useMemo<PluginSidebarThreadsState>(() => {
     if (data === undefined) {
@@ -169,22 +256,25 @@ export function useSidebarThreads(
       };
     }
     const allProjects = [...data.projects, data.personalProject];
-    const selected = new Map<string, ThreadListEntry>();
-    if (includeArchived) {
-      for (const thread of archived.data?.pages.flat() ?? []) {
-        if (thread.archivedAt !== null) selected.set(thread.id, thread);
-      }
+    const availableAncestors = new Map<string, ThreadListEntry>();
+    for (const thread of parentAnchors.data ?? []) {
+      availableAncestors.set(thread.id, thread);
     }
-    if (active) {
-      for (const project of allProjects) {
-        for (const thread of project.threads) {
-          if (thread.archivedAt === null) selected.set(thread.id, thread);
-        }
-      }
+    for (const [id, thread] of anchorSelection.knownInMemory) {
+      availableAncestors.set(id, thread);
     }
+    const selected = selectThreadsWithLiveAncestors(
+      anchorSelection.primary,
+      availableAncestors,
+    );
     return {
       experimental_archived: archiveState,
-      status: !active && archiveState !== null ? archiveState.status : "ready",
+      status:
+        !active && archiveState !== null
+          ? archiveState.status
+          : anchorsPending
+            ? "loading"
+            : "ready",
       threads: [...selected.values()].map((thread) =>
         toPluginSidebarThreadCached(thread, hostNamesById, titleResources),
       ),
@@ -205,9 +295,10 @@ export function useSidebarThreads(
     query.isError,
     titleResources,
     active,
-    includeArchived,
-    archived.data,
     archiveState,
+    anchorsPending,
+    anchorSelection,
+    parentAnchors.data,
   ]);
 }
 

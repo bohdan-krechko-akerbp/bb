@@ -1258,6 +1258,54 @@ describe("createRealtimeCacheEffects", () => {
     effects.dispose();
   });
 
+  it("marks the uncapped archived thread list stale without refetching it for row changes", async () => {
+    vi.useFakeTimers();
+    const { effects, queryClient } = createRealtimeEffectsTestContext();
+    const archivedKey = threadListQueryKey({
+      archived: true,
+      includeHidden: true,
+    });
+    const archivedQueryFn = vi.fn(async () => []);
+    const unsubscribe = new QueryObserver(queryClient, {
+      queryKey: archivedKey,
+      queryFn: archivedQueryFn,
+      staleTime: Infinity,
+    }).subscribe(() => {});
+    await vi.advanceTimersByTimeAsync(0);
+    archivedQueryFn.mockClear();
+
+    for (const change of [
+      "status-changed",
+      "title-changed",
+      "read-state-changed",
+    ] as const) {
+      effects.handleChanged({
+        type: "changed",
+        entity: "thread",
+        id: "thr_1",
+        metadata: { projectId: "project-1" },
+        changes: [change],
+      });
+      await vi.advanceTimersByTimeAsync(1_000);
+    }
+
+    expect(archivedQueryFn).not.toHaveBeenCalled();
+    expect(queryClient.getQueryState(archivedKey)?.isInvalidated).toBe(true);
+
+    effects.handleChanged({
+      type: "changed",
+      entity: "thread",
+      id: "thr_1",
+      metadata: { projectId: "project-1" },
+      changes: ["archived-changed"],
+    });
+    await vi.advanceTimersByTimeAsync(50);
+    expect(archivedQueryFn).toHaveBeenCalledTimes(1);
+
+    unsubscribe();
+    effects.dispose();
+  });
+
   it("invalidates cached thread search results when environment metadata changes", () => {
     vi.useFakeTimers();
     const { effects, queryClient } = createRealtimeEffectsTestContext();

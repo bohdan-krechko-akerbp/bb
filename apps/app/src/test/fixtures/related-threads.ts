@@ -5,6 +5,7 @@ import { makeThreadListEntry } from "@bb/test-helpers/domain-fixtures";
 import {
   archivedThreadsListQueryKey,
   sidebarNavigationQueryKey,
+  threadListQueryKey,
 } from "@/hooks/queries/query-keys";
 import {
   makeProjectWithThreadsResponse,
@@ -58,6 +59,10 @@ export function holdSidebarThreads(
   }
   const archived = threads.filter((entry) => entry.archivedAt !== null);
   if (archived.length === 0) return;
+  queryClient.setQueryData(
+    threadListQueryKey({ archived: true, includeHidden: true }),
+    archived,
+  );
   queryClient.setQueryData(archivedThreadsListQueryKey({}), {
     pageParams: [0],
     pages: [archived],

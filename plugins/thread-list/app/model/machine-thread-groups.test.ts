@@ -84,4 +84,42 @@ describe("buildMachineThreadGroups", () => {
 
     expect(groups.map((group) => group.key)).toEqual(["host_a", "host_b"]);
   });
+
+  it("keeps a child with its root ancestor when their hosts differ", () => {
+    const hosts = [
+      createHost({ id: "host_a", name: "Laptop" }),
+      createHost({ id: "host_b", name: "Desktop" }),
+    ];
+    const threads = [
+      createThread({
+        id: "thr_child",
+        parentThreadId: "thr_parent",
+        host: { id: "host_b", name: "Desktop" },
+      }),
+      createThread({
+        id: "thr_parent",
+        host: { id: "host_a", name: "Laptop" },
+      }),
+      createThread({
+        id: "thr_unhosted",
+        parentThreadId: "thr_parent",
+        host: null,
+      }),
+    ];
+
+    const groups = buildMachineThreadGroups(threads, hosts);
+
+    expect(
+      groups.map((group) => ({
+        key: group.key,
+        threadIds: group.threads.map((thread) => thread.id),
+      })),
+    ).toEqual([
+      {
+        key: "host_a",
+        threadIds: ["thr_child", "thr_parent", "thr_unhosted"],
+      },
+      { key: "host_b", threadIds: [] },
+    ]);
+  });
 });

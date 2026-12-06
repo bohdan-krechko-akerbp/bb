@@ -11,8 +11,9 @@ import { afterEach, describe, expect, it } from "vitest";
 import { makeThreadListEntry } from "@bb/test-helpers/domain-fixtures";
 import type { ThreadListEntry } from "@bb/domain";
 import {
-  archivedThreadsListQueryKey,
   sidebarNavigationQueryKey,
+  sidebarParentAnchorsQueryKey,
+  threadListQueryKey,
 } from "@/hooks/queries/query-keys";
 import { createQueryClientTestHarness } from "@/test/queryClientTestHarness";
 import {
@@ -58,20 +59,15 @@ describe("sidebar thread entries", () => {
       archivedAt: 42,
     });
     queryClient.setQueryData(sidebarNavigationQueryKey(), navigation([active]));
-    queryClient.setQueryData(archivedThreadsListQueryKey({}), {
-      pageParams: [0],
-      pages: [
-        [
-          {
-            ...active,
-            title: "Stale archived copy",
-            archivedAt: 42,
-            updatedAt: active.updatedAt - 1,
-          },
-          archived,
-        ],
-      ],
-    });
+    queryClient.setQueryData(threadListQueryKey({ archived: true, includeHidden: true }), [
+      {
+        ...active,
+        title: "Stale archived copy",
+        archivedAt: 42,
+        updatedAt: active.updatedAt - 1,
+      },
+      archived,
+    ]);
     render(
       <>
         <Entry threadId={active.id} />
@@ -94,10 +90,9 @@ describe("sidebar thread entries", () => {
       expect(screen.getByTestId(active.id).textContent).toBe("Renamed active"),
     );
     await act(async () => {
-      queryClient.setQueryData(archivedThreadsListQueryKey({}), {
-        pageParams: [0],
-        pages: [[{ ...archived, title: "Renamed archive" }]],
-      });
+      queryClient.setQueryData(threadListQueryKey({ archived: true, includeHidden: true }), [
+        { ...archived, title: "Renamed archive" },
+      ]);
     });
     await waitFor(() =>
       expect(screen.getByTestId(archived.id).textContent).toBe(
@@ -107,19 +102,14 @@ describe("sidebar thread entries", () => {
 
     await act(async () => {
       queryClient.setQueryData(sidebarNavigationQueryKey(), navigation([]));
-      queryClient.setQueryData(archivedThreadsListQueryKey({}), {
-        pageParams: [0],
-        pages: [
-          [
-            {
-              ...active,
-              title: "Newly archived",
-              archivedAt: 84,
-              updatedAt: active.updatedAt + 1,
-            },
-          ],
-        ],
-      });
+      queryClient.setQueryData(threadListQueryKey({ archived: true, includeHidden: true }), [
+        {
+          ...active,
+          title: "Newly archived",
+          archivedAt: 84,
+          updatedAt: active.updatedAt + 1,
+        },
+      ]);
     });
     await waitFor(() =>
       expect(screen.getByTestId(active.id).textContent).toBe("Newly archived"),
@@ -160,6 +150,99 @@ describe("sidebar thread entries", () => {
     expect(rendered).toEqual(["thr_7"]);
   });
 
+  it("reads the unscoped archived list without observing or fetching it", async () => {
+    const { queryClient, wrapper } = createQueryClientTestHarness();
+    const archived = makeThreadListEntry({
+      id: "thr_archived",
+      title: "Archived",
+      archivedAt: 42,
+    });
+    queryClient.setQueryData(threadListQueryKey({ archived: true, includeHidden: true }), [
+      archived,
+    ]);
+    render(
+      <>
+        <Entry threadId={archived.id} />
+        <Entry threadId="thr_other" />
+      </>,
+      { wrapper },
+    );
+    const query = queryClient.getQueryCache().find({
+      queryKey: threadListQueryKey({ archived: true, includeHidden: true }),
+    });
+    expect(query?.getObserversCount() ?? 0).toBe(0);
+    expect(query?.state.fetchStatus ?? "idle").toBe("idle");
+    expect(screen.getByTestId(archived.id).textContent).toBe("Archived");
+
+    await act(async () => {
+      queryClient.setQueryData(threadListQueryKey({ archived: true, includeHidden: true }), [
+        { ...archived, title: "Renamed archive" },
+      ]);
+    });
+    await waitFor(() =>
+      expect(screen.getByTestId(archived.id).textContent).toBe(
+        "Renamed archive",
+      ),
+    );
+    expect(
+      queryClient
+        .getQueryCache()
+        .find({ queryKey: threadListQueryKey({ archived: true, includeHidden: true }) })
+        ?.getObserversCount() ?? 0,
+    ).toBe(0);
+  });
+
+  it("exposes anchor parents below active and archived entries and updates them", async () => {
+    const { queryClient, wrapper } = createQueryClientTestHarness();
+    const active = makeThreadListEntry({
+      id: "thr_anchor",
+      title: "Active",
+      updatedAt: 20,
+    });
+    const archived = makeThreadListEntry({
+      id: "thr_archived_anchor",
+      title: "From archive",
+      archivedAt: 1,
+      updatedAt: 20,
+    });
+    queryClient.setQueryData(
+      sidebarParentAnchorsQueryKey(["thr_anchor", "thr_archived_anchor"]),
+      [
+        { ...active, title: "From anchor", updatedAt: 10 },
+        { ...archived, title: "Anchor copy", updatedAt: 10 },
+      ],
+    );
+    queryClient.setQueryData(sidebarNavigationQueryKey(), navigation([active]));
+    queryClient.setQueryData(
+      threadListQueryKey({ archived: true, includeHidden: true }),
+      [archived],
+    );
+    render(
+      <>
+        <Entry threadId={active.id} />
+        <Entry threadId={archived.id} />
+        <Entry threadId="thr_only_anchor" />
+      </>,
+      { wrapper },
+    );
+    expect(screen.getByTestId(active.id).textContent).toBe("Active");
+    expect(screen.getByTestId(archived.id).textContent).toBe("From archive");
+    expect(screen.getByTestId("thr_only_anchor").textContent).toBe("missing");
+
+    await act(async () => {
+      queryClient.setQueryData(sidebarParentAnchorsQueryKey(["thr_only_anchor"]), [
+        makeThreadListEntry({ id: "thr_only_anchor", title: "Only anchor" }),
+      ]);
+    });
+    await waitFor(() =>
+      expect(screen.getByTestId("thr_only_anchor").textContent).toBe(
+        "Only anchor",
+      ),
+    );
+    expect(screen.getByTestId(active.id).textContent).toBe("Active");
+    expect(screen.getByTestId(archived.id).textContent).toBe("From archive");
+  });
+
   it("reads the cached bootstrap before the sidebar query has data", () => {
     const { wrapper } = createQueryClientTestHarness();
     writeCachedSidebarBootstrap(
@@ -167,5 +250,64 @@ describe("sidebar thread entries", () => {
     );
     render(<Entry threadId="thr_cached" />, { wrapper });
     expect(screen.getByTestId("thr_cached").textContent).toBe("Cached");
+  });
+
+  it("resolves hidden archived threads from the includeHidden cache while active entries win", async () => {
+    const { queryClient, wrapper } = createQueryClientTestHarness();
+    const archivedKey = threadListQueryKey({
+      archived: true,
+      includeHidden: true,
+    });
+    const active = makeThreadListEntry({ id: "thr_active", title: "Active" });
+    const archived = makeThreadListEntry({
+      id: "thr_archived",
+      title: "Archived",
+      archivedAt: 42,
+    });
+    const hidden = makeThreadListEntry({
+      id: "thr_hidden",
+      title: "Hidden",
+      visibility: "hidden",
+      archivedAt: 7,
+    });
+    const staleActive = {
+      ...active,
+      title: "Stale archived copy",
+      archivedAt: 42,
+    };
+    queryClient.setQueryData(sidebarNavigationQueryKey(), navigation([active]));
+    queryClient.setQueryData(archivedKey, [staleActive, archived, hidden]);
+    render(
+      <>
+        <Entry threadId={active.id} />
+        <Entry threadId={archived.id} />
+        <Entry threadId={hidden.id} />
+      </>,
+      { wrapper },
+    );
+    const archivedQuery = queryClient.getQueryCache().find({
+      queryKey: archivedKey,
+    });
+    expect(archivedQuery?.getObserversCount() ?? 0).toBe(0);
+    expect(screen.getByTestId(active.id).textContent).toBe("Active");
+    expect(screen.getByTestId(archived.id).textContent).toBe("Archived");
+    expect(screen.getByTestId(hidden.id).textContent).toBe("Hidden");
+
+    await act(async () => {
+      queryClient.setQueryData(archivedKey, [
+        staleActive,
+        archived,
+        { ...hidden, title: "Renamed hidden" },
+      ]);
+    });
+    await waitFor(() =>
+      expect(screen.getByTestId(hidden.id).textContent).toBe("Renamed hidden"),
+    );
+    expect(screen.getByTestId(active.id).textContent).toBe("Active");
+    expect(screen.getByTestId(archived.id).textContent).toBe("Archived");
+    expect(
+      queryClient.getQueryCache().find({ queryKey: archivedKey })
+        ?.getObserversCount() ?? 0,
+    ).toBe(0);
   });
 });

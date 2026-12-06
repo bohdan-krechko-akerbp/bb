@@ -11,6 +11,7 @@ import type { SectionThreadDndState } from "./useSectionThreadDnd.js";
 
 interface UseNestDropPreviewArgs {
   compareThreads: ThreadComparator | undefined;
+  includeHidden?: boolean;
   pinnedRootNodes: readonly ProjectThreadNode[];
   sectionDnd: SectionThreadDndState | null;
   sections: readonly SidebarSectionDefinition[];
@@ -19,6 +20,7 @@ interface UseNestDropPreviewArgs {
 
 export function useNestDropPreview({
   compareThreads,
+  includeHidden = false,
   pinnedRootNodes,
   sectionDnd,
   sections,
@@ -36,6 +38,7 @@ export function useNestDropPreview({
       activeThread,
       compareThreads,
       groupThreadsByEnvironment,
+      includeHidden,
       parentThreadId: nestTarget.threadId,
       pinnedRootNodes,
       sections,

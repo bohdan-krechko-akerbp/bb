@@ -5,6 +5,8 @@ import type { useSidebarNavigation } from "@/hooks/queries/sidebar-navigation-qu
 import {
   archivedThreadsListQueryKey,
   sidebarNavigationQueryKey,
+  sidebarParentAnchorsQueryKeyPrefix,
+  threadListQueryKey,
   threadQueryKey,
 } from "@/hooks/queries/query-keys";
 import { threadEntryMapFor } from "./sidebar-thread-entries";
@@ -21,12 +23,28 @@ export function lookupCachedThread(
     ),
   ).get(threadId);
   if (active !== undefined) return active;
+  const listed = queryClient
+    .getQueryData<readonly ThreadListEntry[]>(
+      threadListQueryKey({ archived: true, includeHidden: true }),
+    )
+    ?.find((thread) => thread.id === threadId);
+  if (listed !== undefined) return listed;
   const archived = queryClient.getQueryData<
     InfiniteData<readonly ThreadListEntry[]>
   >(archivedThreadsListQueryKey({}));
-  return (
-    archived?.pages.flat().find((thread) => thread.id === threadId) ?? null
-  );
+  const archivedMatch = archived?.pages
+    .flat()
+    .find((thread) => thread.id === threadId);
+  if (archivedMatch !== undefined) return archivedMatch;
+  for (const [, data] of queryClient.getQueriesData<
+    readonly ThreadListEntry[]
+  >({
+    queryKey: sidebarParentAnchorsQueryKeyPrefix(),
+  })) {
+    const anchor = data?.find((thread) => thread.id === threadId);
+    if (anchor !== undefined) return anchor;
+  }
+  return null;
 }
 
 export async function resolveThread(
