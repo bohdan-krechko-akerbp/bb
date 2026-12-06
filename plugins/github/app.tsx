@@ -50,6 +50,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { EmptyState } from "./components/empty-state.js";
+import { isNonImeKey } from "@/lib/ime-keyboard";
 
 type IssueDetail = PluginRpcResult<
   (typeof githubRpcContract)["getIssue"]
@@ -403,7 +404,7 @@ function FilterBar({
   };
 
   const onKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
-    if (event.key === "Escape") {
+    if (isNonImeKey(event, "Escape")) {
       setOpen(false);
       return;
     }
@@ -417,7 +418,7 @@ function FilterBar({
     } else if (event.key === "ArrowUp") {
       event.preventDefault();
       setHighlight((active - 1 + suggestions.length) % suggestions.length);
-    } else if (event.key === "Enter" || event.key === "Tab") {
+    } else if (isNonImeKey(event, "Enter") || event.key === "Tab") {
       event.preventDefault();
       accept(suggestions[active]);
     }
@@ -607,13 +608,13 @@ function RowMenu({ item }: { item: Item }) {
         ) : null}
         {item.kind === "issue" ? (
           <DropdownMenuItem
-            onSelect={() =>
-              setIssueState(
+            onSelect={() => {
+              void setIssueState(
                 item.repo,
                 item.number,
                 item.state === "OPEN" ? "closed" : "open",
-              ).catch((error: unknown) => toast.error(errorText(error)))
-            }
+              ).catch((error: unknown) => toast.error(errorText(error)));
+            }}
           >
             {item.state === "OPEN" ? "Close issue" : "Reopen issue"}
           </DropdownMenuItem>

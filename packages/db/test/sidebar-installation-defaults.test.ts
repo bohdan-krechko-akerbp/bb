@@ -15,6 +15,18 @@ import {
   dropMarketplaceSourceGitSubdirectoryColumn,
   dropThreadParentNotificationsColumn,
   dropQueuedMessageDeliveryColumns,
+  dropPluginFailureLabelColumns,
+  dropPluginMarketplaceEnabledColumn,
+  rewindMachineTeardownRecoveryColumns,
+  dropEnvironmentHoldColumns,
+  dropForkHistoryCopyIndex,
+  dropQueuedMessageRecheckAtColumn,
+  dropProjectFolderSchema,
+  dropThreadSearchOrderIndex,
+  rewindThreadPurgeStartedColumn,
+  dropQueuedMessageSourcesAndCompactFirstColumns,
+  dropThreadRunStateTables,
+  dropServerAccessRouteTables,
   dropThreadStatusChangedAtColumn,
   dropQueuedMessageEditHeldUntilColumn,
 } from "./helpers/rewind.js";
@@ -96,6 +108,18 @@ describe.each(["project", "thread", "preference"] as const)(
           dropThreadParentNotificationsColumn(db);
           dropQueuedMessageDeliveryColumns(db);
           dropThreadStatusChangedAtColumn(db);
+          dropThreadRunStateTables(db);
+          dropServerAccessRouteTables(db);
+          dropPluginFailureLabelColumns(db);
+          rewindMachineTeardownRecoveryColumns(db);
+          dropPluginMarketplaceEnabledColumn(db);
+          dropQueuedMessageRecheckAtColumn(db);
+          dropProjectFolderSchema(db);
+          dropForkHistoryCopyIndex(db);
+          dropEnvironmentHoldColumns(db);
+          dropThreadSearchOrderIndex(db);
+          rewindThreadPurgeStartedColumn(db);
+          dropQueuedMessageSourcesAndCompactFirstColumns(db);
           db.$client
             .prepare("DELETE FROM __drizzle_migrations WHERE created_at >= ?")
             .run(SIDEBAR_INSTALLATION_DEFAULTS_MIGRATION_TIMESTAMP);

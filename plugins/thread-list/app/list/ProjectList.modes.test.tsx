@@ -142,9 +142,11 @@ function makeThread(overrides: SidebarThreadOverrides = {}): SidebarThread {
 }
 
 function MachineModeProbe({
+  status = "ready",
   threads = [],
   selectedThreadId,
 }: {
+  status?: "loading" | "ready";
   threads?: SidebarThread[];
   selectedThreadId?: string;
 }) {
@@ -168,7 +170,8 @@ function MachineModeProbe({
       <MachineModeSections
         threads={threads}
         effectivePinnedThreadIds={new Set()}
-        status="ready"
+        includeArchived={false}
+        status={status}
         showPinnedSection={false}
         pinnedSection={{ label: "Pinned", content: null }}
         pinnedReorderPending={false}
@@ -214,10 +217,12 @@ function renderMachineMode(
     hosts = {},
     sdk,
     selectedThreadId,
+    status = "ready",
   }: {
     hosts?: Record<string, string>;
     sdk?: PluginSdkTestFakes;
     selectedThreadId?: string;
+    status?: "loading" | "ready";
   } = {},
 ) {
   return renderSlot(
@@ -226,6 +231,7 @@ function renderMachineMode(
       store,
       children: (
         <MachineModeProbe
+          status={status}
           threads={threads}
           selectedThreadId={selectedThreadId}
         />
@@ -313,6 +319,29 @@ describe("sidebar organization mode sections", () => {
       expect(store.get(sidebarManualSectionOrderAtom)).toEqual(sectionOrder);
       expect(store.get(sidebarMachineSectionOrderAtom)).toEqual(machineOrder);
     });
+  });
+
+  it("keeps machine-group rows out of the tree while the sidebar is loading", () => {
+    const store = createStore();
+    store.set(sidebarMachineSectionOrderAtom, ["machine:host_loading"]);
+    const thread = makeThread({
+      id: "thr_loading_machine",
+      title: "Loading machine row",
+      host: { id: "host_loading", name: "Loading host" },
+    });
+
+    const first = renderMachineMode(store, [thread], {
+      hosts: { host_loading: "Loading host" },
+      status: "loading",
+    });
+    expect(screen.queryByText("Loading machine row")).toBeNull();
+    first.unmount();
+
+    renderMachineMode(store, [thread], {
+      hosts: { host_loading: "Loading host" },
+      status: "ready",
+    });
+    expect(screen.getByText("Loading machine row")).not.toBeNull();
   });
 
   it("collapses and expands empty-machine Threads", () => {

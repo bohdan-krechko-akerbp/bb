@@ -3,14 +3,14 @@ import type {
   ThreadStatus,
   ThreadTimelinePendingTodos,
 } from "@bb/domain";
-import {
-  isThreadTimelineDelta,
-  type ProjectResponse,
-  type ThreadListResponse,
-  type ThreadResponse,
-  type ThreadTimelineResponse,
-  type ThreadWithIncludesResponse,
+import type {
+  ProjectResponse,
+  ThreadListResponse,
+  ThreadResponse,
+  ThreadTimelineResponse,
+  ThreadWithIncludesResponse,
 } from "@bb/server-contract";
+import { BbHttpError } from "../http-error.js";
 import { signalRequestArgs, type CreateSdkAreaArgs } from "./common.js";
 
 export interface StatusGetArgs {
@@ -46,13 +46,14 @@ export interface StatusArea {
   get(args?: StatusGetArgs): Promise<StatusResult>;
 }
 
-async function fetchSilent<TValue>(
+async function fetchUnlessMissing<TValue>(
   fn: () => Promise<TValue>,
 ): Promise<TValue | null> {
   try {
     return await fn();
-  } catch {
-    return null;
+  } catch (error) {
+    if (error instanceof BbHttpError && error.status === 404) return null;
+    throw error;
   }
 }
 
@@ -78,7 +79,7 @@ export function createStatusArea(args: CreateSdkAreaArgs): StatusArea {
       const threadId = input.threadId;
       const [project, thread] = await Promise.all([
         projectId
-          ? fetchSilent(() =>
+          ? fetchUnlessMissing(() =>
               transport.readJson(
                 transport.api.v1.projects[":id"].$get(
                   {
@@ -90,7 +91,7 @@ export function createStatusArea(args: CreateSdkAreaArgs): StatusArea {
             )
           : Promise.resolve(null),
         threadId
-          ? fetchSilent(() =>
+          ? fetchUnlessMissing(() =>
               transport.readJson(
                 transport.api.v1.threads[":id"].$get(
                   {
@@ -105,25 +106,19 @@ export function createStatusArea(args: CreateSdkAreaArgs): StatusArea {
       const pendingTodos =
         thread === null
           ? null
-          : await fetchSilent(async () => {
-              const timeline = await transport.readJson(
-                transport.api.v1.threads[":id"].timeline.$get(
-                  {
-                    param: { id: thread.id },
-                    query: { summaryOnly: "true" },
-                  },
+          : await fetchUnlessMissing(async () => {
+              const headState = await transport.readJson(
+                transport.api.v1.threads[":id"]["head-state"].$get(
+                  { param: { id: thread.id } },
                   ...signalRequestArgs(signal),
                 ),
               );
-              if (isThreadTimelineDelta(timeline)) {
-                throw new Error("Expected a full thread timeline window.");
-              }
-              return timeline.pendingTodos;
+              return headState.pendingTodos;
             });
       const childThreads =
         thread === null
           ? null
-          : await fetchSilent(() =>
+          : await fetchUnlessMissing(() =>
               transport.readJson(
                 transport.api.v1.threads.$get(
                   {

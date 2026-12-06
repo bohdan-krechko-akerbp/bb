@@ -6,6 +6,7 @@ import type {
   ProviderCliStatusResponse,
 } from "@bb/host-daemon-contract";
 import type {
+  HostProviderCliInstallJob,
   InstalledPlugin,
   PluginUpdateJob,
   SystemAppUpdateStatus,
@@ -160,7 +161,6 @@ function seedScenario(queryClient: QueryClient, scenario: Scenario): void {
       experiments: {
         ...config.experiments,
         pluginUpdates: true,
-        updateWhenIdle: true,
       },
     });
   }
@@ -201,7 +201,8 @@ function useSimulatedUpdates(scenario: Scenario): void {
       string,
       { job: PluginUpdateJob; startedAt: number; fails: boolean }
     >();
-    const originalInstall = sdk.hosts.installProviderCli;
+    const originalStartInstall = sdk.hosts.experimental_startProviderCliInstall;
+    const originalInstallJobs = sdk.hosts.experimental_providerCliInstallJobs;
     const originalStatus = sdk.hosts.providerCliStatus;
     const originalFetch = window.fetch;
     const originalApply = sdk.system.applyAppUpdate;
@@ -238,28 +239,59 @@ function useSimulatedUpdates(scenario: Scenario): void {
       return restarting;
     };
 
-    sdk.hosts.installProviderCli = ({ hostId, provider }) =>
-      new Promise((resolve) => {
-        window.setTimeout(() => {
-          const success = !failing.has(provider);
-          if (success) {
-            delete staleProviders[provider];
-            queryClient.setQueryData(
-              hostProviderCliStatusQueryKey(hostId),
-              providerStatus(staleProviders),
-            );
-          }
-          resolve([
-            {
-              type: "completed",
-              provider,
-              exitCode: success ? 0 : 1,
-              signal: null,
-              success,
-            },
-          ]);
-        }, UPDATE_DURATION_MS);
-      });
+    const installs = new Map<string, Promise<HostProviderCliInstallJob>>();
+    sdk.hosts.experimental_startProviderCliInstall = async ({
+      hostId,
+      provider,
+      actionKind,
+    }) => {
+      const base = {
+        id: `${hostId}:${provider}:${Date.now()}`,
+        hostId,
+        provider,
+        actionKind,
+        startedAt: Date.now(),
+      };
+      installs.set(
+        base.id,
+        new Promise((resolve) => {
+          window.setTimeout(() => {
+            const success = !failing.has(provider);
+            if (success) {
+              delete staleProviders[provider];
+              queryClient.setQueryData(
+                hostProviderCliStatusQueryKey(hostId),
+                providerStatus(staleProviders),
+              );
+            }
+            resolve({
+              ...base,
+              state: "completed",
+              finishedAt: Date.now(),
+              events: [
+                {
+                  type: "completed",
+                  provider,
+                  exitCode: success ? 0 : 1,
+                  signal: null,
+                  success,
+                },
+              ],
+            });
+          }, UPDATE_DURATION_MS);
+        }),
+      );
+      return { ...base, state: "running" };
+    };
+    sdk.hosts.experimental_providerCliInstallJobs = {
+      ...originalInstallJobs,
+      list: async () => [],
+      wait: async ({ jobId }) => {
+        const install = installs.get(jobId);
+        if (install === undefined) throw new Error(`Unknown job ${jobId}`);
+        return install;
+      },
+    };
     sdk.hosts.providerCliStatus = async ({ hostId }) =>
       providerStatus(hostId === HOST_IDS.local ? staleProviders : {});
 
@@ -339,7 +371,8 @@ function useSimulatedUpdates(scenario: Scenario): void {
     };
 
     return () => {
-      sdk.hosts.installProviderCli = originalInstall;
+      sdk.hosts.experimental_startProviderCliInstall = originalStartInstall;
+      sdk.hosts.experimental_providerCliInstallJobs = originalInstallJobs;
       sdk.hosts.providerCliStatus = originalStatus;
       window.fetch = originalFetch;
       sdk.system.applyAppUpdate = originalApply;
@@ -418,14 +451,15 @@ const SCENARIOS = {
   everything: {
     title: "bb, provider CLIs and plugins",
     description:
-      "Hover the round button at the end of the footer. bb installs itself when you're idle; Update all runs the CLIs and plugins without restarting bb.",
+      "Hover the round button at the end of the footer. bb installs itself when you're idle or restarts into the update from its own button; the button under the list runs the CLIs and plugins without restarting bb.",
     bb: "auto",
     providers: true,
     plugins: true,
   },
   clisAndPlugins: {
     title: "Only provider CLIs and plugins",
-    description: "bb is current, so the card is just the list and Update all.",
+    description:
+      "bb is current, so the card is just the list and its update button.",
     bb: null,
     providers: true,
     plugins: true,
@@ -433,7 +467,7 @@ const SCENARIOS = {
   onlyBb: {
     title: "Only bb",
     description:
-      "The button stays so you can see what is coming and restart early. Two threads are running, so Restart now asks first.",
+      "The button stays so you can see what is coming and restart early. Two threads are running, so Restart into bb 0.49.0 now asks first.",
     bb: "auto",
     providers: false,
     plugins: false,
@@ -441,7 +475,8 @@ const SCENARIOS = {
   },
   bbManual: {
     title: "bb with automatic updates off",
-    description: "bb waits for a restart; Restart now does it immediately.",
+    description:
+      "bb waits for a restart; its restart button does it immediately.",
     bb: "manual",
     providers: false,
     plugins: true,
@@ -449,7 +484,7 @@ const SCENARIOS = {
   oneFails: {
     title: "One update fails",
     description:
-      "Press Update all. Claude Code fails; the rest finish and the failure stays greyed out so it can be tried again.",
+      "Press the update button under the list. Claude Code fails; the rest finish and the failure stays greyed out so it can be tried again.",
     bb: null,
     providers: true,
     plugins: true,

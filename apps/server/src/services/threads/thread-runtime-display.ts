@@ -4,12 +4,9 @@ import {
   listActiveBackgroundTaskCountsByThreadIds,
   listLatestClosedSessionsForHosts,
   listLatestThreadStateEventRowsByThreadIds,
-  listOpenTurnInputAcceptedRowsByThreadIds,
-  listStoredClientTurnRequestRowsByKeys,
   type DbConnection,
   type HostDaemonSessionRow,
   type StoredEventRow,
-  type ThreadClientTurnRequestKey,
   type ThreadWithPendingInteractionState,
 } from "@bb/db";
 import { LEGACY_CODEX_GOAL_EXTENSION_KIND } from "@bb/domain";
@@ -40,6 +37,7 @@ import {
   canThreadEditMessages,
   type ThreadMessageEditPolicyDeps,
 } from "./thread-message-edit-policy.js";
+import { listOpenTurnRequestRows } from "./thread-head-state.js";
 import { toThreadEventWithMeta } from "./timeline.js";
 import { intendedThreadHostId } from "./dispatch-attempt.js";
 
@@ -94,15 +92,18 @@ interface ToThreadListEntryResponseFromLatestSessionArgs {
   thread: ThreadWithPendingInteractionState;
 }
 
+type ThreadWithStatusChangedAt = Thread &
+  Pick<ThreadListEntry, "statusChangedAt">;
+
 interface BuildThreadStatusChangeMetadataByThreadIdArgs {
   environmentHostId: string;
-  threads: readonly Thread[];
+  threads: readonly ThreadWithStatusChangedAt[];
 }
 
 interface ToThreadStatusChangeMetadataArgs {
   activity: ThreadActivityState;
   runtime: ThreadRuntimeState;
-  thread: Thread;
+  thread: ThreadWithStatusChangedAt;
 }
 
 interface PromptBannerActivityState extends Pick<
@@ -246,7 +247,7 @@ function resolveThreadEnvironmentHostId(
 
 export function buildThreadStatusChangeMetadata(
   deps: ThreadPromptBannerDeps,
-  thread: Thread,
+  thread: ThreadWithStatusChangedAt,
 ): ThreadChangeMetadata {
   return toThreadStatusChangeMetadata({
     activity:
@@ -306,6 +307,7 @@ function toThreadStatusChangeMetadata(
       runtime: args.runtime,
       activity: args.activity,
       latestAttentionAt: args.thread.latestAttentionAt,
+      statusChangedAt: args.thread.statusChangedAt,
       updatedAt: args.thread.updatedAt,
     },
   };
@@ -387,26 +389,11 @@ function listPromptBannerActivityCandidateRows(
   deps: ThreadPromptBannerDeps,
   threads: readonly Thread[],
 ): StoredEventRow[] {
-  const openAcceptedRows = listOpenTurnInputAcceptedRowsByThreadIds(deps.db, {
-    threadIds: threads
+  return listOpenTurnRequestRows(
+    deps.db,
+    threads
       .filter((thread) => canThreadShowActivePlanMode(deps, thread))
       .map((thread) => thread.id),
-  });
-  const openAcceptedEvents = openAcceptedRows.map(toThreadEventWithMeta);
-  const requestKeys: ThreadClientTurnRequestKey[] = openAcceptedEvents.flatMap(
-    ({ event }) =>
-      event.type === "turn/input/accepted"
-        ? [{ requestId: event.clientRequestId, threadId: event.threadId }]
-        : [],
-  );
-  const requestRows = listStoredClientTurnRequestRowsByKeys(deps.db, {
-    keys: requestKeys,
-  });
-
-  return [...openAcceptedRows, ...requestRows].sort(
-    (left, right) =>
-      left.threadId.localeCompare(right.threadId) ||
-      left.sequence - right.sequence,
   );
 }
 
@@ -595,10 +582,13 @@ function toThreadListEntryResponseFromLatestSession(
     activity: args.activity,
     queuedWork: args.queuedWork,
     pinSortKey: args.thread.pinSortKey,
+    statusChangedAt: args.thread.statusChangedAt,
     environmentBranchName: args.thread.environmentBranchName,
     environmentHostId: args.thread.environmentHostId,
     environmentName: args.thread.environmentName,
     environmentPath: args.thread.environmentPath,
+    environmentStatus: args.thread.environmentStatus,
+    environmentHostLifecycle: args.thread.environmentHostLifecycle,
     environmentProviderId: args.thread.environmentProviderId,
     environmentIsWorktree: args.thread.environmentIsWorktree,
     environmentWorkspaceDisplayKind: resolveEnvironmentWorkspaceDisplayKind({

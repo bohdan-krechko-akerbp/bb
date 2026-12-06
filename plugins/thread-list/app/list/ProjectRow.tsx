@@ -110,12 +110,13 @@ import {
   buildSectionThreadList,
   buildProjectThreadGroups,
   CHRONOLOGICAL_CONTAINER_ID,
+  type SidebarLifecycleSelection,
   collectProjectThreadItemNavigationEntries,
   countProjectThreadItemRows,
   getProjectThreadItemDescendants,
   getSidebarDndItemId,
-  isSidebarProjectThread,
   projectThreadItemContainsThread,
+  selectSidebarVisibleThreads,
   selectedThreadIdWithin,
   type EnvironmentThreadGroup,
   type ProjectThreadItem,
@@ -171,6 +172,7 @@ import {
   useSidebarThreadDragOverlayModifiers,
   SidebarThreadDragChip,
 } from "../dnd/sidebarThreadDragChip.js";
+import { useSortableItemIds } from "../dnd/useStableItemIds.js";
 
 const SIDEBAR_STICKY_PARENT_DEPTH_CAP = 4;
 
@@ -197,7 +199,7 @@ export interface ProjectRowProps {
   collapsedThreadIds: Set<string>;
   collapsedEnvironmentIds: Set<string>;
   onProjectSelect?: () => void;
-  onCreateProjectThread?: (projectId: string) => void;
+  onCreateProjectThread?: (projectId: string, split: boolean) => void;
   onToggleProjectCollapsed: (projectId: string) => void;
   onToggleThreadCollapsed: (threadId: string) => void;
   onToggleEnvironmentCollapsed: (environmentId: string) => void;
@@ -205,6 +207,8 @@ export interface ProjectRowProps {
   projectDragBindings?: SidebarSortableDragBindings;
   projectRowRef?: (element: HTMLDivElement | null) => void;
   projectRowStyle?: CSSProperties;
+  includeHidden?: boolean;
+  lifecycles?: SidebarLifecycleSelection;
 }
 
 interface ProjectThreadTreeProps {
@@ -219,6 +223,8 @@ interface ProjectThreadTreeProps {
   onProjectSelect?: () => void;
   onToggleThreadCollapsed: (threadId: string) => void;
   onToggleEnvironmentCollapsed: (environmentId: string) => void;
+  includeHidden?: boolean;
+  lifecycles?: SidebarLifecycleSelection;
 }
 
 interface SectionThreadTreeProps {
@@ -229,10 +235,12 @@ interface SectionThreadTreeProps {
   collapsedThreadIds: Set<string>;
   collapsedEnvironmentIds: Set<string>;
   onProjectSelect?: () => void;
-  onCreateThreadInSection?: (sectionId: string) => void;
+  onCreateThreadInSection?: (sectionId: string, split: boolean) => void;
   onRemoveSection?: (section: SidebarSectionDefinition) => void;
   onToggleThreadCollapsed: (threadId: string) => void;
   onToggleEnvironmentCollapsed: (environmentId: string) => void;
+  includeHidden?: boolean;
+  lifecycles?: SidebarLifecycleSelection;
 }
 
 interface ChronologicalBuiltInSidebarSections {
@@ -244,7 +252,7 @@ interface ChronologicalBuiltInSidebarSections {
 
 interface ChronologicalSectionThreadSectionsProps extends SectionThreadTreeProps {
   builtInSections: ChronologicalBuiltInSidebarSections;
-  onCreateThread?: () => void;
+  onCreateThread?: (split: boolean) => void;
   topLevelSectionOrder: readonly SidebarSectionId[];
   fullSectionOrder: readonly SidebarSectionId[];
   onTopLevelSectionOrderChange: (order: SidebarSectionId[]) => void;
@@ -297,7 +305,7 @@ interface ThreadTreeItemRowProps {
   collapsedThreadIds: Set<string>;
   collapsedEnvironmentIds: Set<string>;
   onProjectSelect?: () => void;
-  onCreateThreadInSection?: (sectionId: string) => void;
+  onCreateThreadInSection?: (sectionId: string, split: boolean) => void;
   onRemoveSection?: (section: SidebarSectionDefinition) => void;
   onToggleThreadCollapsed: (threadId: string) => void;
   onToggleEnvironmentCollapsed: (environmentId: string) => void;
@@ -316,7 +324,7 @@ interface SectionTreeItemRowProps {
   collapsedThreadIds: Set<string>;
   collapsedEnvironmentIds: Set<string>;
   onProjectSelect?: () => void;
-  onCreateThreadInSection?: (sectionId: string) => void;
+  onCreateThreadInSection?: (sectionId: string, split: boolean) => void;
   onRemoveSection?: (section: SidebarSectionDefinition) => void;
   onToggleThreadCollapsed: (threadId: string) => void;
   onToggleEnvironmentCollapsed: (environmentId: string) => void;
@@ -383,14 +391,14 @@ interface EnvironmentThreadGroupHeaderProps {
   isCollapsed: boolean;
   archiveThreadsPending: boolean;
   onArchiveThreads: () => void;
-  onCreateNewThread: () => void;
+  onCreateNewThread: (split: boolean) => void;
   onToggleCollapsed: (environmentId: string) => void;
 }
 
 interface EnvironmentThreadGroupHeaderActionsProps {
   archiveThreadsPending: boolean;
   onArchiveThreads: () => void;
-  onCreateNewThread: () => void;
+  onCreateNewThread: (split: boolean) => void;
   onRenameEnvironment: () => void;
   onOpenChange: (open: boolean) => void;
   onCloseAutoFocus?: (event: Event) => void;
@@ -666,7 +674,9 @@ function EnvironmentThreadGroupHeaderActions({
         <SidebarControlButton
           label="New thread in environment"
           icon="MessageSquarePlus"
-          onClick={onCreateNewThread}
+          onClick={(event) =>
+            onCreateNewThread(event.metaKey || event.ctrlKey)
+          }
         />
       }
     >
@@ -959,15 +969,19 @@ const EnvironmentThreadGroupRow = memo(function EnvironmentThreadGroupRow({
   const { sectionId, pinned } = useThreadCreationPlacement(sectionWhenUnpinned);
   const { archiveThreadsPending, onArchiveThreads } =
     useArchiveEnvironmentThreadGroupAction({ environmentId });
-  const handleCreateNewThread = useCallback(() => {
-    onProjectSelect?.();
-    navigate.toCompose({
-      projectId,
-      environmentId,
-      placement: { sectionId, pinned },
-      focusPrompt: true,
-    });
-  }, [environmentId, navigate, onProjectSelect, projectId, sectionId, pinned]);
+  const handleCreateNewThread = useCallback(
+    (split: boolean) => {
+      onProjectSelect?.();
+      navigate.toCompose({
+        projectId,
+        environmentId,
+        placement: { sectionId, pinned },
+        focusPrompt: true,
+        ...(split ? { split: true } : {}),
+      });
+    },
+    [environmentId, navigate, onProjectSelect, projectId, sectionId, pinned],
+  );
   const nodeItems = useMemo<ProjectThreadItem[]>(
     () => nodes.map((node) => ({ kind: "thread", node })),
     [nodes],
@@ -1356,7 +1370,7 @@ const SectionTreeItemRow = memo(function SectionTreeItemRow({
         sectionId={buildSidebarEntitySectionId("section", section.id)}
         onNewThread={
           onCreateThreadInSection
-            ? () => onCreateThreadInSection(section.id)
+            ? (split: boolean) => onCreateThreadInSection(section.id, split)
             : undefined
         }
         onOpenChange={setIsTopLevelActionsOpen}
@@ -1423,7 +1437,7 @@ const SectionTreeItemRow = memo(function SectionTreeItemRow({
         isCollapsed={isCollapsed}
         onCreateThread={
           onCreateThreadInSection
-            ? () => onCreateThreadInSection(section.id)
+            ? (split: boolean) => onCreateThreadInSection(section.id, split)
             : undefined
         }
         onRemove={onRemoveSection ? () => onRemoveSection(section) : undefined}
@@ -1646,7 +1660,7 @@ interface SectionThreadTreeItemsProps {
   onProjectSelect?: () => void;
   onToggleThreadCollapsed: (threadId: string) => void;
   onToggleEnvironmentCollapsed: (environmentId: string) => void;
-  onCreateThreadInSection?: (sectionId: string) => void;
+  onCreateThreadInSection?: (sectionId: string, split: boolean) => void;
   onRemoveSection?: (section: SidebarSectionDefinition) => void;
 }
 
@@ -1816,6 +1830,8 @@ export const ProjectThreadTree = memo(function ProjectThreadTree({
   onProjectSelect,
   onToggleThreadCollapsed,
   onToggleEnvironmentCollapsed,
+  includeHidden = false,
+  lifecycles,
 }: ProjectThreadTreeProps) {
   const projectThreads =
     threadListState.status === "ready"
@@ -1832,10 +1848,14 @@ export const ProjectThreadTree = memo(function ProjectThreadTree({
         projectThreads,
         compareThreads,
         groupThreadsByEnvironment,
+        includeHidden,
+        lifecycles,
       ),
     [
       compareThreads,
       groupThreadsByEnvironment,
+      includeHidden,
+      lifecycles,
       projectThreads,
       providedRootItems,
     ],
@@ -1897,6 +1917,8 @@ export const ChronologicalSectionThreadSections = memo(
     pinnedRootNodes = EMPTY_PINNED_ROOT_NODES,
     pinnedThreads,
     onReorderPinnedThread,
+    includeHidden = false,
+    lifecycles,
   }: ChronologicalSectionThreadSectionsProps) {
     const threads =
       threadListState.status === "ready"
@@ -1920,8 +1942,17 @@ export const ChronologicalSectionThreadSections = memo(
           compareThreads,
           sections,
           groupThreadsByEnvironment,
+          includeHidden,
+          lifecycles,
         ),
-      [threads, compareThreads, sections, groupThreadsByEnvironment],
+      [
+        threads,
+        compareThreads,
+        sections,
+        groupThreadsByEnvironment,
+        includeHidden,
+        lifecycles,
+      ],
     );
     const sectionDnd = useSectionThreadDnd({
       containerId: CHRONOLOGICAL_CONTAINER_ID,
@@ -1938,6 +1969,8 @@ export const ChronologicalSectionThreadSections = memo(
     });
     const renderedSectionDnd = useNestDropPreview({
       compareThreads,
+      includeHidden,
+      lifecycles,
       pinnedRootNodes,
       sectionDnd,
       sections,
@@ -1948,9 +1981,9 @@ export const ChronologicalSectionThreadSections = memo(
       () => rootItems.filter((item) => item.kind !== "section"),
       [rootItems],
     );
-    const looseItemIds = useMemo(
-      () => looseItems.map(getSidebarDndItemId),
-      [looseItems],
+    const looseItemIds = useSortableItemIds(
+      useMemo(() => looseItems.map(getSidebarDndItemId), [looseItems]),
+      renderedSectionDnd?.isDragging === true,
     );
     const looseThreads = getProjectThreadItemDescendants(looseItems);
 
@@ -2051,7 +2084,7 @@ export const ChronologicalSectionThreadSections = memo(
         title: item.group.name,
         threads: getProjectThreadItemDescendants(item.group.items),
         onNewThread: onCreateThreadInSection
-          ? () => onCreateThreadInSection(item.group.id)
+          ? (split: boolean) => onCreateThreadInSection(item.group.id, split)
           : undefined,
         renderContent: (close: () => void) => (
           <ProjectThreadTree
@@ -2149,6 +2182,8 @@ function ProjectRowComponent({
   projectDragBindings,
   projectRowRef,
   projectRowStyle,
+  includeHidden = false,
+  lifecycles,
 }: ProjectRowProps) {
   const sdk = useSdk();
   const rename = useSidebarRename({
@@ -2167,16 +2202,23 @@ function ProjectRowComponent({
   const projectThreads = useMemo(
     () =>
       isCollapsed && threadListState.status === "ready"
-        ? threadListState.threads.filter(isSidebarProjectThread)
+        ? selectSidebarVisibleThreads(
+            threadListState.threads,
+            includeHidden,
+            lifecycles,
+          )
         : EMPTY_PROJECT_THREADS,
-    [isCollapsed, threadListState],
+    [includeHidden, isCollapsed, lifecycles, threadListState],
   );
   const handleProjectRowToggle = useCallback(() => {
     onToggleProjectCollapsed(project.id);
   }, [onToggleProjectCollapsed, project.id]);
-  const handleCreateThread = useCallback(() => {
-    onCreateProjectThread?.(project.id);
-  }, [onCreateProjectThread, project.id]);
+  const handleCreateThread = useCallback(
+    (split: boolean) => {
+      onCreateProjectThread?.(project.id, split);
+    },
+    [onCreateProjectThread, project.id],
+  );
   const requestRemove = useCallback(() => setIsRemoveDialogOpen(true), []);
   const confirmRemove = useCallback(() => {
     setIsRemovePending(true);
@@ -2257,6 +2299,8 @@ function ProjectRowComponent({
               collapsedThreadIds={collapsedThreadIds}
               collapsedEnvironmentIds={collapsedEnvironmentIds}
               compareThreads={compareThreads}
+              includeHidden={includeHidden}
+              lifecycles={lifecycles}
               onProjectSelect={onProjectSelect}
               onToggleThreadCollapsed={onToggleThreadCollapsed}
               onToggleEnvironmentCollapsed={onToggleEnvironmentCollapsed}
@@ -2373,7 +2417,10 @@ function areProjectRowPropsEqual(
       next.consumeProjectClickSuppression ||
     prev.projectDragBindings !== next.projectDragBindings ||
     prev.projectRowRef !== next.projectRowRef ||
-    prev.projectRowStyle !== next.projectRowStyle
+    prev.projectRowStyle !== next.projectRowStyle ||
+    prev.includeHidden !== next.includeHidden ||
+    prev.lifecycles?.includeActive !== next.lifecycles?.includeActive ||
+    prev.lifecycles?.includeArchived !== next.lifecycles?.includeArchived
   ) {
     return false;
   }

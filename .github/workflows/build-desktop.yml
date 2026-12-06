@@ -77,7 +77,10 @@ jobs:
           fi
 
           if [[ -n "$REQUESTED_VERSION" ]]; then
-            node scripts/bump-version.mjs "$REQUESTED_VERSION"
+            current_version="$(node -p "require('./apps/desktop/package.json').version")"
+            if [[ "$REQUESTED_VERSION" != "$current_version" ]]; then
+              node scripts/bump-version.mjs "$REQUESTED_VERSION"
+            fi
           fi
 
           version="$(node -p "require('./apps/desktop/package.json').version")"
@@ -201,10 +204,6 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile --prefer-offline
 
-      - name: Install AppImage FUSE runtime
-        uses: ./.github/actions/install-appimage-fuse
-        timeout-minutes: 5
-
       - name: Apply the release version
         id: release_version
         run: |
@@ -216,7 +215,10 @@ jobs:
           fi
 
           if [[ -n "$REQUESTED_VERSION" ]]; then
-            node scripts/bump-version.mjs "$REQUESTED_VERSION"
+            current_version="$(node -p "require('./apps/desktop/package.json').version")"
+            if [[ "$REQUESTED_VERSION" != "$current_version" ]]; then
+              node scripts/bump-version.mjs "$REQUESTED_VERSION"
+            fi
           fi
 
           version="$(node -p "require('./apps/desktop/package.json').version")"
@@ -305,7 +307,10 @@ jobs:
           fi
 
           if [[ -n "$REQUESTED_VERSION" ]]; then
-            node scripts/bump-version.mjs "$REQUESTED_VERSION"
+            current_version="$(node -p "require('./apps/desktop/package.json').version")"
+            if [[ "$REQUESTED_VERSION" != "$current_version" ]]; then
+              node scripts/bump-version.mjs "$REQUESTED_VERSION"
+            fi
           fi
 
           version="$(node -p "require('./apps/desktop/package.json').version")"

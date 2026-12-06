@@ -7,11 +7,12 @@ import {
 } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { PendingInteraction, ThreadListEntry } from "@bb/domain";
-import type {
-  SidebarBootstrapResponse,
-  ThreadListResponse,
-  ThreadTimelineResponse,
-  ThreadWithIncludesResponse,
+import {
+  THREAD_LIST_MAX_IDS,
+  type SidebarBootstrapResponse,
+  type ThreadListResponse,
+  type ThreadTimelineResponse,
+  type ThreadWithIncludesResponse,
 } from "@bb/server-contract";
 import { COMPACT_VIEWPORT_QUERY } from "@bb/shared-ui/hooks/use-compact-viewport";
 import { POINTER_COARSE_QUERY } from "@bb/shared-ui/hooks/use-pointer-coarse";
@@ -35,7 +36,9 @@ import {
   toSidebarNavigationThreadSelection,
 } from "./sidebar-navigation-query";
 import {
+  allArchivedThreadsQueryOptions,
   archivedThreadsQueryOptions,
+  sidebarParentAnchorsQueryOptions,
   childThreadsFallbackQueryOptions,
   didThreadDetailBootstrapRefreshAfterMount,
   resolveSidebarDerivedThreadList,
@@ -535,6 +538,192 @@ describe("useArchivedThreads", () => {
   });
 });
 
+describe("useAllArchivedThreads", () => {
+  it("does not fetch while disabled", async () => {
+    const { queryClient } = createQueryClientTestHarness();
+    const observer = new QueryObserver(
+      queryClient,
+      allArchivedThreadsQueryOptions({ enabled: false }),
+    );
+    unsubscribes.push(observer.subscribe(() => {}));
+    expect(sdk.threads.list).not.toHaveBeenCalled();
+    await queryClient.invalidateQueries();
+    expect(sdk.threads.list).not.toHaveBeenCalled();
+    expect(observer.getCurrentResult().fetchStatus).toBe("idle");
+  });
+
+  it("loads every archived thread in one unscoped request", async () => {
+    const { queryClient } = createQueryClientTestHarness();
+    unsubscribes.push(
+      new QueryObserver(
+        queryClient,
+        allArchivedThreadsQueryOptions({ enabled: true }),
+      ).subscribe(() => {}),
+    );
+
+    await vi.waitFor(() => {
+      expect(sdk.threads.list).toHaveBeenCalledTimes(1);
+    });
+    const args = vi.mocked(sdk.threads.list).mock.calls[0]?.[0];
+    expect(args).toEqual({
+      archived: true,
+      includeHidden: true,
+      signal: expect.any(AbortSignal),
+    });
+    expect(args).not.toHaveProperty("limit");
+    expect(args).not.toHaveProperty("offset");
+    expect(args).not.toHaveProperty("projectId");
+    expect(args).not.toHaveProperty("hostId");
+  });
+});
+
+describe("sidebarParentAnchorsQueryOptions", () => {
+  it("does not fetch when parent ids are empty", async () => {
+    const { queryClient } = createQueryClientTestHarness();
+    const observer = new QueryObserver(
+      queryClient,
+      sidebarParentAnchorsQueryOptions([]),
+    );
+    unsubscribes.push(observer.subscribe(() => {}));
+    expect(sdk.threads.list).not.toHaveBeenCalled();
+    await queryClient.invalidateQueries();
+    expect(sdk.threads.list).not.toHaveBeenCalled();
+    expect(observer.getCurrentResult().fetchStatus).toBe("idle");
+  });
+
+  it("requests hidden and archived ancestors with archived omitted", async () => {
+    const { queryClient } = createQueryClientTestHarness();
+    const parent = makeThreadListEntry({
+      id: "thr_parent",
+      visibility: "hidden",
+      archivedAt: 4,
+    });
+    vi.mocked(sdk.threads.list).mockResolvedValue([parent]);
+    const observer = new QueryObserver(
+      queryClient,
+      sidebarParentAnchorsQueryOptions([parent.id]),
+    );
+    unsubscribes.push(observer.subscribe(() => {}));
+
+    await vi.waitFor(() => {
+      expect(observer.getCurrentResult().data).toEqual([parent]);
+    });
+    const args = vi.mocked(sdk.threads.list).mock.calls[0]?.[0];
+    expect(args).toEqual({
+      threadIds: [parent.id],
+      includeHidden: true,
+      limit: THREAD_LIST_MAX_IDS,
+      signal: expect.any(AbortSignal),
+    });
+    expect(args).not.toHaveProperty("archived");
+  });
+
+  it("follows ancestor chains, stops on cycles, and skips missing parents", async () => {
+    const { queryClient } = createQueryClientTestHarness();
+    const threads = new Map<string, ReturnType<typeof makeThreadListEntry>>([
+      [
+        "thr_a",
+        makeThreadListEntry({
+          id: "thr_a",
+          parentThreadId: "thr_b",
+          visibility: "hidden",
+        }),
+      ],
+      [
+        "thr_b",
+        makeThreadListEntry({
+          id: "thr_b",
+          parentThreadId: "thr_a",
+          visibility: "hidden",
+        }),
+      ],
+      [
+        "thr_c",
+        makeThreadListEntry({
+          id: "thr_c",
+          parentThreadId: "thr_missing",
+          visibility: "hidden",
+        }),
+      ],
+    ]);
+    vi.mocked(sdk.threads.list).mockImplementation(async (args) => {
+      const ids = args?.threadIds ?? [];
+      return ids.flatMap((id) => {
+        const thread = threads.get(id);
+        return thread === undefined ? [] : [thread];
+      });
+    });
+
+    const cycle = new QueryObserver(
+      queryClient,
+      sidebarParentAnchorsQueryOptions(["thr_a"]),
+    );
+    unsubscribes.push(cycle.subscribe(() => {}));
+    await vi.waitFor(() => {
+      expect(
+        cycle
+          .getCurrentResult()
+          .data?.map((thread) => thread.id)
+          .sort(),
+      ).toEqual(["thr_a", "thr_b"]);
+    });
+    expect(sdk.threads.list).toHaveBeenCalledTimes(2);
+    expect(vi.mocked(sdk.threads.list).mock.calls[0]?.[0]).toEqual({
+      threadIds: ["thr_a"],
+      includeHidden: true,
+      limit: THREAD_LIST_MAX_IDS,
+      signal: expect.any(AbortSignal),
+    });
+    expect(vi.mocked(sdk.threads.list).mock.calls[0]?.[0]).not.toHaveProperty(
+      "archived",
+    );
+    expect(vi.mocked(sdk.threads.list).mock.calls[1]?.[0]?.threadIds).toEqual([
+      "thr_b",
+    ]);
+
+    stopObserving();
+    vi.mocked(sdk.threads.list).mockClear();
+    const missing = new QueryObserver(
+      queryClient,
+      sidebarParentAnchorsQueryOptions(["thr_c"]),
+    );
+    unsubscribes.push(missing.subscribe(() => {}));
+    await vi.waitFor(() => {
+      expect(missing.getCurrentResult().data?.map((thread) => thread.id)).toEqual([
+        "thr_c",
+      ]);
+    });
+    expect(sdk.threads.list).toHaveBeenCalledTimes(2);
+    expect(vi.mocked(sdk.threads.list).mock.calls[1]?.[0]?.threadIds).toEqual([
+      "thr_missing",
+    ]);
+  });
+
+  it("chunks parent ids at the list maximum", async () => {
+    const { queryClient } = createQueryClientTestHarness();
+    const parentIds = Array.from(
+      { length: THREAD_LIST_MAX_IDS + 1 },
+      (_, index) => `thr_${index}`,
+    );
+    const observer = new QueryObserver(
+      queryClient,
+      sidebarParentAnchorsQueryOptions(parentIds),
+    );
+    unsubscribes.push(observer.subscribe(() => {}));
+
+    await vi.waitFor(() => {
+      expect(sdk.threads.list).toHaveBeenCalledTimes(2);
+    });
+    expect(vi.mocked(sdk.threads.list).mock.calls[0]?.[0]?.threadIds).toEqual(
+      parentIds.slice(0, THREAD_LIST_MAX_IDS),
+    );
+    expect(vi.mocked(sdk.threads.list).mock.calls[1]?.[0]?.threadIds).toEqual(
+      parentIds.slice(THREAD_LIST_MAX_IDS),
+    );
+    expect(observer.getCurrentResult().data).toEqual([]);
+  });
+});
+
 describe("useThreadQueuedMessages", () => {
   it("refetches stale queue data on window focus", async () => {
     const { queryClient } = createQueryClientTestHarness();
@@ -792,25 +981,35 @@ describe("useChildThreads", () => {
     expect(sdk.threads.list).not.toHaveBeenCalled();
   });
 
-  it("falls back to the parent-keyed list request without a sidebar cache", async () => {
+  it("falls back to the parent-keyed list request without a sidebar cache, paging past a full page", async () => {
+    const pageSize = 500;
     const { queryClient } = createQueryClientTestHarness();
-    const child = makeThreadListEntry({
-      id: "child-1",
-      parentThreadId: "parent-1",
-    });
-    vi.mocked(sdk.threads.list).mockResolvedValue([child]);
+    const children = Array.from({ length: pageSize + 1 }, (_, index) =>
+      makeThreadListEntry({
+        id: `child-${index}`,
+        parentThreadId: "parent-1",
+      }),
+    );
+    vi.mocked(sdk.threads.list)
+      .mockResolvedValueOnce(children.slice(0, pageSize))
+      .mockResolvedValueOnce(children.slice(pageSize));
 
     const readChildThreads = observeChildThreads(queryClient, "parent-1");
 
     await vi.waitFor(() => {
-      expect(readChildThreads().data).toEqual([child]);
+      expect(readChildThreads().data).toEqual(children);
     });
-    expect(sdk.threads.list).toHaveBeenCalledTimes(1);
-    expect(vi.mocked(sdk.threads.list).mock.calls[0]?.[0]).toEqual({
-      archived: false,
-      parentThreadId: "parent-1",
-      signal: expect.any(AbortSignal),
-    });
+    expect(
+      vi.mocked(sdk.threads.list).mock.calls.map(([args]) => args),
+    ).toEqual(
+      [0, pageSize].map((offset) => ({
+        archived: false,
+        parentThreadId: "parent-1",
+        limit: pageSize,
+        offset,
+        signal: expect.any(AbortSignal),
+      })),
+    );
   });
 });
 

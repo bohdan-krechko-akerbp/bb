@@ -1,11 +1,13 @@
 import { useEffect, useMemo, useRef } from "react";
 import { useAtomValue, useSetAtom } from "jotai";
 import type { SidebarThread } from "../model/sidebar-thread.js";
-import { NO_MACHINE_GROUP_KEY } from "../model/machine-thread-groups.js";
+import { resolveSidebarMachineKey } from "../model/machine-thread-groups.js";
 import { buildPinnedSidebarState } from "../model/pinned-sidebar-threads.js";
 import {
   CHRONOLOGICAL_CONTAINER_ID,
   resolveSidebarProjectId,
+  selectSidebarVisibleThreads,
+  sidebarLifecycleSelection,
 } from "../model/project-thread-groups.js";
 import { sectionKeyForThreadSection } from "../model/section-keys.js";
 import type { CollapsibleSidebarSectionId } from "../model/sidebar-section-id.js";
@@ -13,20 +15,24 @@ import { useBbContext } from "@get-bb/plugin-sdk/app";
 import type { OrganizationMode as SidebarOrganizationMode } from "../../shared/preferences.js";
 import { useSidebarData } from "../model/use-sidebar-data.js";
 import {
-  collapsedEnvironmentIdsAtom,
-  collapsedProjectIdsAtom,
-  collapsedSidebarSectionIdsAtom,
-  sidebarCollapsedMachinesAtom,
-  sidebarCollapsedThreadSectionsAtom,
+  revealEnvironmentIdsAtom,
+  revealMachineKeysAtom,
+  revealProjectIdsAtom,
+  revealSidebarSectionIdsAtom,
+  revealThreadSectionKeysAtom,
   sidebarOrganizationModeAtom,
+  sidebarThreadLifecyclesAtom,
 } from "../preferences/atoms.js";
 import { usePreferencesReady } from "../preferences/PreferencesSync.js";
 import { useExpandThreadAncestors } from "./useReadStatusGrouping.js";
+
+const EMPTY_THREAD_BY_ID: ReadonlyMap<string, SidebarThread> = new Map();
 
 interface ThreadSidebarExpansionArgs {
   organizationMode: SidebarOrganizationMode;
   isPinned: boolean;
   thread: SidebarThread;
+  threadById?: ReadonlyMap<string, SidebarThread>;
   sidebarProjectId: string;
   personalProjectId: string | null;
 }
@@ -38,28 +44,11 @@ interface ThreadSidebarExpansion {
   sidebarSectionId?: CollapsibleSidebarSectionId;
 }
 
-function removeCollapsedIds<T extends string>(
-  current: T[],
-  idsToRemove: ReadonlySet<string>,
-): T[] {
-  if (idsToRemove.size === 0) {
-    return current;
-  }
-  let removed = false;
-  const next = current.filter((id) => {
-    if (!idsToRemove.has(id)) {
-      return true;
-    }
-    removed = true;
-    return false;
-  });
-  return removed ? next : current;
-}
-
 export function getThreadSidebarExpansion({
   organizationMode,
   isPinned,
   thread,
+  threadById = EMPTY_THREAD_BY_ID,
   sidebarProjectId,
   personalProjectId,
 }: ThreadSidebarExpansionArgs): ThreadSidebarExpansion {
@@ -69,7 +58,7 @@ export function getThreadSidebarExpansion({
 
   if (organizationMode === "machine") {
     return {
-      machineKey: thread.host?.id ?? NO_MACHINE_GROUP_KEY,
+      machineKey: resolveSidebarMachineKey(thread, threadById),
     };
   }
 
@@ -90,7 +79,7 @@ export function getThreadSidebarExpansion({
 
 export function useSidebarThreadReveal(): void {
   const { threadId: routedThreadId } = useBbContext();
-  const { status, projects, personalProject } = useSidebarData();
+  const { status, projects, personalProject, archived } = useSidebarData();
   const preferencesReady = usePreferencesReady();
   const threads = useMemo<SidebarThread[]>(
     () => projects.flatMap((project) => project.threads),
@@ -102,6 +91,7 @@ export function useSidebarThreadReveal(): void {
     threadsReady: status === "ready",
     preferencesReady,
     personalProjectId: personalProject?.id ?? null,
+    includeHidden: archived !== null,
   });
 }
 
@@ -208,6 +198,7 @@ export function resolveThreadRevealExpansion({
     organizationMode,
     isPinned: effectivePinnedThreadIds.has(thread.id),
     thread,
+    threadById,
     sidebarProjectId: resolveSidebarProjectId(thread, threadById),
     personalProjectId,
   });
@@ -220,6 +211,7 @@ interface SidebarThreadRevealInputs {
   threadsReady: boolean;
   preferencesReady: boolean;
   personalProjectId: string | null;
+  includeHidden: boolean;
 }
 
 function useSidebarThreadRevealCore({
@@ -228,25 +220,43 @@ function useSidebarThreadRevealCore({
   threadsReady,
   preferencesReady,
   personalProjectId,
+  includeHidden,
 }: SidebarThreadRevealInputs): void {
   const organizationMode = useAtomValue(sidebarOrganizationModeAtom);
+  const threadLifecycles = useAtomValue(sidebarThreadLifecyclesAtom);
+  const lifecycleSelection = useMemo(
+    () => sidebarLifecycleSelection(threadLifecycles),
+    [threadLifecycles],
+  );
   const expandThreadAncestors = useExpandThreadAncestors();
-  const setCollapsedEnvironmentIdList = useSetAtom(collapsedEnvironmentIdsAtom);
-  const setCollapsedProjectIdList = useSetAtom(collapsedProjectIdsAtom);
-  const setCollapsedMachineKeyList = useSetAtom(sidebarCollapsedMachinesAtom);
-  const setCollapsedSectionList = useSetAtom(
-    sidebarCollapsedThreadSectionsAtom,
-  );
-  const setCollapsedSidebarSectionIdList = useSetAtom(
-    collapsedSidebarSectionIdsAtom,
-  );
+  const revealEnvironmentIds = useSetAtom(revealEnvironmentIdsAtom);
+  const revealProjectIds = useSetAtom(revealProjectIdsAtom);
+  const revealMachineKeys = useSetAtom(revealMachineKeysAtom);
+  const revealThreadSectionKeys = useSetAtom(revealThreadSectionKeysAtom);
+  const revealSidebarSectionIds = useSetAtom(revealSidebarSectionIdsAtom);
   const threadById = useMemo(
     () => new Map(threads.map((thread) => [thread.id, thread])),
     [threads],
   );
   const effectivePinnedThreadIds = useMemo(
-    () => buildPinnedSidebarState({ threads }).effectivePinnedThreadIds,
-    [threads],
+    () =>
+      buildPinnedSidebarState({
+        includeHidden,
+        lifecycles: lifecycleSelection,
+        threads,
+      }).effectivePinnedThreadIds,
+    [includeHidden, lifecycleSelection, threads],
+  );
+  const visibleThreadIds = useMemo(
+    () =>
+      new Set(
+        selectSidebarVisibleThreads(
+          threads,
+          includeHidden,
+          lifecycleSelection,
+        ).map((thread) => thread.id),
+      ),
+    [includeHidden, lifecycleSelection, threads],
   );
   const revealState = useRef(INITIAL_SIDEBAR_THREAD_REVEAL_STATE);
 
@@ -260,7 +270,7 @@ function useSidebarThreadRevealCore({
     revealState.current = step.state;
     for (const threadId of step.revealIds) {
       const thread = threadById.get(threadId);
-      if (!thread || thread.isHidden) {
+      if (!thread || !visibleThreadIds.has(thread.id)) {
         continue;
       }
       const { threadIdsToExpand, environmentIdsToExpand, expansion } =
@@ -276,32 +286,18 @@ function useSidebarThreadRevealCore({
         threadIdsToExpand,
         threadId === step.navigationRevealId,
       );
-      setCollapsedEnvironmentIdList((current) =>
-        removeCollapsedIds(current, environmentIdsToExpand),
-      );
+      revealEnvironmentIds(environmentIdsToExpand);
       if (expansion.machineKey) {
-        const machineKey = expansion.machineKey;
-        setCollapsedMachineKeyList((current) =>
-          removeCollapsedIds(current, new Set([machineKey])),
-        );
+        revealMachineKeys(new Set([expansion.machineKey]));
       }
       if (expansion.sectionKey) {
-        const sectionKey = expansion.sectionKey;
-        setCollapsedSectionList((current) =>
-          removeCollapsedIds(current, new Set([sectionKey])),
-        );
+        revealThreadSectionKeys(new Set([expansion.sectionKey]));
       }
       if (expansion.projectId) {
-        const projectId = expansion.projectId;
-        setCollapsedProjectIdList((current) =>
-          removeCollapsedIds(current, new Set([projectId])),
-        );
+        revealProjectIds(new Set([expansion.projectId]));
       }
       if (expansion.sidebarSectionId) {
-        const sidebarSectionId = expansion.sidebarSectionId;
-        setCollapsedSidebarSectionIdList((current) =>
-          removeCollapsedIds(current, new Set([sidebarSectionId])),
-        );
+        revealSidebarSectionIds(new Set([expansion.sidebarSectionId]));
       }
     }
   }, [
@@ -309,15 +305,17 @@ function useSidebarThreadRevealCore({
     threadsReady,
     preferencesReady,
     personalProjectId,
+    includeHidden,
     organizationMode,
     threads,
     threadById,
+    visibleThreadIds,
     effectivePinnedThreadIds,
     expandThreadAncestors,
-    setCollapsedEnvironmentIdList,
-    setCollapsedProjectIdList,
-    setCollapsedMachineKeyList,
-    setCollapsedSectionList,
-    setCollapsedSidebarSectionIdList,
+    revealEnvironmentIds,
+    revealProjectIds,
+    revealMachineKeys,
+    revealThreadSectionKeys,
+    revealSidebarSectionIds,
   ]);
 }

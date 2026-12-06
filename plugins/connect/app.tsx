@@ -16,10 +16,10 @@ import {
   useRealtimeConnectionState,
   useRpc,
   useSdk,
-  type InternalDoNotUseSetupFailureStage,
+  type InternalDoNotUseSetupFailureDetail,
   type InternalDoNotUseSetupGuideSectionProps,
-  type PluginSettingsSectionProps,
 } from "@get-bb/plugin-sdk/app";
+import { experimental_BbHttpError } from "@get-bb/plugin-sdk";
 import { mobileAppDownloads } from "@bb/domain";
 import {
   encodeMobilePairingPayload,
@@ -148,14 +148,12 @@ const PAIR_ERROR_COPY: Record<ConnectPairErrorCode, PairErrorCopy> = {
 
 function isUnavailableError(error: unknown): boolean {
   return (
-    typeof error === "object" &&
-    error !== null &&
-    "status" in error &&
-    (error.status === 503 || error.status === 404)
+    error instanceof experimental_BbHttpError &&
+    (error.code === "plugin_not_found" || error.code === "plugin_not_running")
   );
 }
 
-function toPairErrorCode(error: unknown): ConnectPairErrorCode {
+function pairFailureDetail(error: unknown): ConnectPairErrorCode | "other" {
   if (isUnavailableError(error)) return "account_unavailable";
   const code = accountErrorCode(error);
   if (
@@ -169,7 +167,13 @@ function toPairErrorCode(error: unknown): ConnectPairErrorCode {
   ) {
     return code;
   }
-  return "invalid_code";
+  return "other";
+}
+
+function toPairErrorCode(
+  detail: ConnectPairErrorCode | "other",
+): ConnectPairErrorCode {
+  return detail === "other" ? "invalid_code" : detail;
 }
 
 function asStatus(payload: unknown): ConnectStatus | null {
@@ -459,8 +463,8 @@ function PairForm({
 }: {
   dashboardUrl: string;
   layout: "settings" | "setupGuide";
-  onSubmitted: () => void;
-  onFailed: () => void;
+  onSubmitted?: () => void;
+  onFailed?: (detail: InternalDoNotUseSetupFailureDetail) => void;
   onPaired: () => void;
 }) {
   const sdk = useSdk();
@@ -475,7 +479,7 @@ function PairForm({
       const canonical = formatConnectCode(value);
       if (!isCompleteCode(canonical)) return;
       submittedRef.current = canonical;
-      onSubmitted();
+      onSubmitted?.();
       setPending(true);
       setErrorCode(null);
       sdk.plugins
@@ -493,9 +497,10 @@ function PairForm({
             onPaired();
           },
           (rpcError: unknown) => {
+            const detail = pairFailureDetail(rpcError);
             setPending(false);
-            setErrorCode(toPairErrorCode(rpcError));
-            onFailed();
+            setErrorCode(toPairErrorCode(detail));
+            onFailed?.(detail);
           },
         );
     },
@@ -582,6 +587,28 @@ function PairForm({
       ) : null}
     </div>
   );
+}
+
+function signInStartFailureDetail(
+  error: unknown,
+): InternalDoNotUseSetupFailureDetail {
+  if (isUnavailableError(error)) return "account_unavailable";
+  switch (accountErrorCode(error)) {
+    case "rate_limited":
+      return "rate_limited";
+    case "unavailable":
+      return "service_unavailable";
+    case "network":
+      return "network";
+    default:
+      return "other";
+  }
+}
+
+function loginFailureDetail(
+  state: "denied" | "expired" | "failed",
+): InternalDoNotUseSetupFailureDetail {
+  return state === "failed" ? "login_failed" : state;
 }
 
 function signInStartErrorText(error: unknown): string {
@@ -1149,7 +1176,7 @@ interface AccountLogin {
 
 function useAccountLogin(
   onSignedIn: () => void,
-  onFailed: () => void,
+  onFailed: (detail: InternalDoNotUseSetupFailureDetail) => void,
   openOnStart: boolean,
 ): AccountLogin {
   const sdk = useSdk();
@@ -1160,6 +1187,10 @@ function useAccountLogin(
   const onSignedInRef = useRef(onSignedIn);
   useEffect(() => {
     onSignedInRef.current = onSignedIn;
+  });
+  const onFailedRef = useRef(onFailed);
+  useEffect(() => {
+    onFailedRef.current = onFailed;
   });
 
   const start = useCallback(() => {
@@ -1183,6 +1214,7 @@ function useAccountLogin(
         (rpcError: unknown) => {
           setStarting(false);
           setError(signInStartErrorText(rpcError));
+          onFailedRef.current(signInStartFailureDetail(rpcError));
         },
       );
   }, [navigate, openOnStart, sdk]);
@@ -1227,23 +1259,19 @@ function useAccountLogin(
   useEffect(() => {
     if (signedInId !== null) onSignedInRef.current();
   }, [signedInId]);
-  const onFailedRef = useRef(onFailed);
-  useEffect(() => {
-    onFailedRef.current = onFailed;
-  });
-  const failedLoginId =
+  const failedLogin =
     login !== null &&
     (login.state === "denied" ||
       login.state === "expired" ||
       login.state === "failed")
-      ? login.id
+      ? { id: login.id, state: login.state }
       : null;
+  const failedLoginId = failedLogin?.id ?? null;
+  const failedLoginState = failedLogin?.state ?? null;
   useEffect(() => {
-    if (failedLoginId !== null) onFailedRef.current();
-  }, [failedLoginId]);
-  useEffect(() => {
-    if (error !== null) onFailedRef.current();
-  }, [error]);
+    if (failedLoginId === null || failedLoginState === null) return;
+    onFailedRef.current(loginFailureDetail(failedLoginState));
+  }, [failedLoginId, failedLoginState]);
 
   const cancel = useCallback(() => {
     if (pendingId !== null) {
@@ -1266,18 +1294,10 @@ function useAccountLogin(
   return { login, starting, error, start, cancel };
 }
 
-function AccountSignInCard({
-  onStarted,
-  onFailed,
-  onSignedIn,
-}: {
-  onStarted: () => void;
-  onFailed: () => void;
-  onSignedIn: () => void;
-}) {
+function AccountSignInCard({ onSignedIn }: { onSignedIn: () => void }) {
   const { login, starting, error, start, cancel } = useAccountLogin(
     onSignedIn,
-    onFailed,
+    () => {},
     false,
   );
 
@@ -1288,10 +1308,7 @@ function AccountSignInCard({
           type="button"
           className="h-auto min-h-9 max-w-full whitespace-normal"
           disabled={starting}
-          onClick={() => {
-            onStarted();
-            start();
-          }}
+          onClick={() => start()}
         >
           {starting ? (
             <Icon name="Spinner" className="size-4 animate-spin" />
@@ -1319,14 +1336,7 @@ function AccountSignInCard({
         <p className="text-xs text-destructive-text">
           {login.message ?? "Sign-in didn't finish."}
         </p>
-        <Button
-          type="button"
-          variant="outline"
-          onClick={() => {
-            onStarted();
-            start();
-          }}
-        >
+        <Button type="button" variant="outline" onClick={() => start()}>
           Try again
         </Button>
       </div>
@@ -1375,23 +1385,11 @@ function AccountSignInCard({
 
 function NotPairedContent({
   dashboardUrl,
-  onSetupStarted,
-  onSetupFailed,
   onPaired,
 }: {
   dashboardUrl: string;
-  onSetupStarted: () => void;
-  onSetupFailed: (stage: InternalDoNotUseSetupFailureStage) => void;
   onPaired: () => void;
 }) {
-  const reportSignInFailed = useCallback(
-    () => onSetupFailed("sign_in"),
-    [onSetupFailed],
-  );
-  const reportPairingFailed = useCallback(
-    () => onSetupFailed("pairing"),
-    [onSetupFailed],
-  );
   const dashboardHost = hostOf(dashboardUrl);
   const [codeOpen, setCodeOpen] = useState(false);
   return (
@@ -1406,11 +1404,7 @@ function NotPairedContent({
       </p>
 
       <div className="flex flex-col items-start gap-2 @min-[32rem]/connect-controls:flex-row @min-[32rem]/connect-controls:flex-wrap @min-[32rem]/connect-controls:items-center">
-        <AccountSignInCard
-          onStarted={onSetupStarted}
-          onFailed={reportSignInFailed}
-          onSignedIn={onPaired}
-        />
+        <AccountSignInCard onSignedIn={onPaired} />
         <Button
           type="button"
           variant="ghost"
@@ -1425,8 +1419,6 @@ function NotPairedContent({
         <PairForm
           dashboardUrl={dashboardUrl}
           layout="settings"
-          onSubmitted={onSetupStarted}
-          onFailed={reportPairingFailed}
           onPaired={onPaired}
         />
       ) : null}
@@ -1591,13 +1583,9 @@ function ReconnectingContent({
 
 function OffContent({
   status,
-  onTurnOnStarted,
-  onTurnOnFailed,
   onChanged,
 }: {
   status: ConnectStatus;
-  onTurnOnStarted: () => void;
-  onTurnOnFailed: () => void;
   onChanged: () => void;
 }) {
   const rpc = useRpc<typeof connectRpcContract>();
@@ -1605,7 +1593,6 @@ function OffContent({
   const [error, setError] = useState<string | null>(null);
 
   const turnOn = useCallback(() => {
-    onTurnOnStarted();
     setPending(true);
     setError(null);
     rpc.call("setRemoteAccess", { enabled: true }).then(
@@ -1616,10 +1603,9 @@ function OffContent({
       (rpcError: unknown) => {
         setPending(false);
         setError(errorText(rpcError));
-        onTurnOnFailed();
       },
     );
-  }, [rpc, onTurnOnStarted, onTurnOnFailed, onChanged]);
+  }, [rpc, onChanged]);
 
   return (
     <div className="space-y-4">
@@ -1719,23 +1705,8 @@ function MobilePairingSection() {
   return <AddMobileDeviceSection dashboardUrl={status.dashboardUrl} />;
 }
 
-function ConnectSettingsSection({
-  internal_DO_NOT_USE_onSetupStarted: onSetupStarted,
-  internal_DO_NOT_USE_onSetupFailed: onSetupFailed,
-}: PluginSettingsSectionProps) {
+function ConnectSettingsSection() {
   const { status, loadError, refetch } = useConnectStatus();
-  const reportSetupStarted = useCallback(
-    () => onSetupStarted?.(),
-    [onSetupStarted],
-  );
-  const reportSetupFailed = useCallback(
-    (stage: InternalDoNotUseSetupFailureStage) => onSetupFailed?.(stage),
-    [onSetupFailed],
-  );
-  const reportTurnOnFailed = useCallback(
-    () => onSetupFailed?.("turn_on"),
-    [onSetupFailed],
-  );
   const [flash, setFlash] = useState<string | null>(null);
   const flashTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const showTurnedOff = useCallback(() => {
@@ -1776,17 +1747,10 @@ function ConnectSettingsSection({
       {!status.paired ? (
         <NotPairedContent
           dashboardUrl={status.dashboardUrl}
-          onSetupStarted={reportSetupStarted}
-          onSetupFailed={reportSetupFailed}
           onPaired={refetch}
         />
       ) : !status.enabled ? (
-        <OffContent
-          status={status}
-          onTurnOnStarted={reportSetupStarted}
-          onTurnOnFailed={reportTurnOnFailed}
-          onChanged={refetch}
-        />
+        <OffContent status={status} onChanged={refetch} />
       ) : status.state === "reconnecting" ? (
         <ReconnectingContent
           status={status}
@@ -2211,11 +2175,13 @@ function ConnectSetupGuideSection({
   const navigate = useBbNavigate();
   const { status, loadError, refetch } = useConnectStatus();
   const reportSignInFailed = useCallback(
-    () => onSetupFailed("sign_in"),
+    (detail: InternalDoNotUseSetupFailureDetail) =>
+      onSetupFailed("sign_in", detail),
     [onSetupFailed],
   );
   const reportPairingFailed = useCallback(
-    () => onSetupFailed("pairing"),
+    (detail: InternalDoNotUseSetupFailureDetail) =>
+      onSetupFailed("pairing", detail),
     [onSetupFailed],
   );
   const { login, starting, error, start, cancel } = useAccountLogin(
@@ -2392,7 +2358,9 @@ function ConnectSetupGuideSection({
             type="button"
             size="sm"
             variant="outline"
-            disabled={starting || turningOn}
+            disabled={
+              starting || turningOn || (status === null && loadError === null)
+            }
             onClick={setUp}
           >
             {starting || turningOn ? (

@@ -1,9 +1,11 @@
 import { compareCodepoint } from "./compare-codepoint.js";
 import {
   buildProjectThreadGroups,
+  sortEnvironmentGroupNodes,
   compareStandardThreads,
   type ProjectThreadItem,
   type ProjectThreadNode,
+  type SidebarLifecycleSelection,
 } from "./project-thread-groups.js";
 import type { SidebarThread } from "./sidebar-thread.js";
 
@@ -15,6 +17,8 @@ interface PinnedSidebarState {
 
 interface BuildPinnedSidebarStateArgs {
   groupEnvironmentThreads?: boolean;
+  includeHidden?: boolean;
+  lifecycles?: SidebarLifecycleSelection;
   threads: readonly SidebarThread[];
 }
 
@@ -101,6 +105,8 @@ function getPinnedItemThread(item: ProjectThreadItem): SidebarThread {
 
 export function buildPinnedSidebarState({
   groupEnvironmentThreads = false,
+  includeHidden = false,
+  lifecycles,
   threads,
 }: BuildPinnedSidebarStateArgs): PinnedSidebarState {
   const explicitlyPinnedThreads = threads.filter(
@@ -138,14 +144,9 @@ export function buildPinnedSidebarState({
     effectivePinnedThreads,
     compareStandardThreads,
     groupEnvironmentThreads,
-  );
-  for (const item of rootItems) {
-    if (item.kind === "environment") {
-      item.group.nodes.sort((left, right) =>
-        comparePinnedRoots(left.thread, right.thread),
-      );
-    }
-  }
+    includeHidden,
+    lifecycles,
+  ).map((item) => sortEnvironmentGroupNodes(item, comparePinnedRoots));
   rootItems.sort((left, right) =>
     comparePinnedRoots(getPinnedItemThread(left), getPinnedItemThread(right)),
   );
