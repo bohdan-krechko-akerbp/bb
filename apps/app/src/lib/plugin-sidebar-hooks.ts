@@ -216,7 +216,7 @@ export function useSidebarThreads(
     includeArchived &&
     archived.data !== undefined &&
     anchorSelection.unresolvedParentIds.length > 0 &&
-    parentAnchors.data === undefined &&
+    (parentAnchors.data === undefined || parentAnchors.isPlaceholderData) &&
     !parentAnchors.isLoadingError;
   const archiveState = useMemo<
     PluginSidebarThreadsState["experimental_archived"]

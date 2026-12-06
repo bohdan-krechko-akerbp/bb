@@ -86,6 +86,7 @@ const archiveEnabled = vi.hoisted(() => vi.fn());
 const anchorQuery = vi.hoisted(() => ({
   data: undefined as ThreadListEntry[] | undefined,
   isLoadingError: false,
+  isPlaceholderData: false,
 }));
 const anchorHook = vi.hoisted(() => vi.fn());
 vi.mock("@/hooks/queries/thread-queries", () => ({
@@ -192,6 +193,7 @@ afterEach(() => {
   archiveQuery.isLoadingError = false;
   anchorQuery.data = undefined;
   anchorQuery.isLoadingError = false;
+  anchorQuery.isPlaceholderData = false;
   drafts.threadIds.clear();
   clearPluginThreadRowStatuses("plugin-a");
   environmentProviders.providers = undefined;
@@ -591,6 +593,56 @@ describe("sidebar parent anchors", () => {
       parent.id,
       grandparent.id,
     ]);
+  });
+
+  it("holds a combined view loading while a grown parent set refetches over placeholder data", () => {
+    const parentOne = makeThreadListEntry({
+      id: "thr_p1",
+      visibility: "hidden",
+      archivedAt: null,
+    });
+    const parentTwo = makeThreadListEntry({
+      id: "thr_p2",
+      visibility: "hidden",
+      archivedAt: null,
+    });
+    const childOne = makeThreadListEntry({
+      id: "thr_c1",
+      parentThreadId: parentOne.id,
+      visibility: "hidden",
+      archivedAt: 2,
+    });
+    const childTwo = makeThreadListEntry({
+      id: "thr_c2",
+      parentThreadId: parentTwo.id,
+      visibility: "hidden",
+      archivedAt: 3,
+    });
+    state.data = payload([]);
+    archiveQuery.data = [childOne];
+    anchorQuery.data = [parentOne];
+    const { result, rerender } = renderHook(() =>
+      useSidebarThreads({ experimental_lifecycles: ["active", "archived"] }),
+    );
+    expect(result.current.status).toBe("ready");
+
+    archiveQuery.data = [childOne, childTwo];
+    anchorQuery.isPlaceholderData = true;
+    rerender();
+    expect(anchorHook).toHaveBeenLastCalledWith(
+      [parentOne.id, parentTwo.id],
+      expect.objectContaining({ enabled: true }),
+    );
+    expect(result.current.status).toBe("loading");
+    expect(result.current.experimental_archived?.status).toBe("loading");
+
+    anchorQuery.data = [parentOne, parentTwo];
+    anchorQuery.isPlaceholderData = false;
+    rerender();
+    expect(result.current.status).toBe("ready");
+    expect(result.current.threads.map((thread) => thread.id).sort()).toEqual(
+      [childOne.id, childTwo.id, parentOne.id, parentTwo.id].sort(),
+    );
   });
 
   it("holds a combined view loading until an archived child's unloaded parent resolves", () => {

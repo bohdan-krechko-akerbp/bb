@@ -1970,6 +1970,7 @@ export const ChronologicalSectionThreadSections = memo(
     const renderedSectionDnd = useNestDropPreview({
       compareThreads,
       includeHidden,
+      lifecycles,
       pinnedRootNodes,
       sectionDnd,
       sections,
@@ -2299,6 +2300,7 @@ function ProjectRowComponent({
               collapsedEnvironmentIds={collapsedEnvironmentIds}
               compareThreads={compareThreads}
               includeHidden={includeHidden}
+              lifecycles={lifecycles}
               onProjectSelect={onProjectSelect}
               onToggleThreadCollapsed={onToggleThreadCollapsed}
               onToggleEnvironmentCollapsed={onToggleEnvironmentCollapsed}
@@ -2416,7 +2418,9 @@ function areProjectRowPropsEqual(
     prev.projectDragBindings !== next.projectDragBindings ||
     prev.projectRowRef !== next.projectRowRef ||
     prev.projectRowStyle !== next.projectRowStyle ||
-    prev.includeHidden !== next.includeHidden
+    prev.includeHidden !== next.includeHidden ||
+    prev.lifecycles?.includeActive !== next.lifecycles?.includeActive ||
+    prev.lifecycles?.includeArchived !== next.lifecycles?.includeArchived
   ) {
     return false;
   }

@@ -26,6 +26,38 @@ function rootIds(state: ReturnType<typeof buildPinnedSidebarState>): string[] {
 }
 
 describe("buildPinnedSidebarState", () => {
+  it("drops an out-of-lifecycle pinned root with no in-lifecycle descendant", () => {
+    const state = buildPinnedSidebarState({
+      lifecycles: { includeActive: true, includeArchived: false },
+      threads: [
+        createThread({
+          id: "thr_pinned_archived",
+          pinnedAt: 1,
+          archivedAt: 5,
+        }),
+      ],
+    });
+    expect(rootIds(state)).toEqual([]);
+  });
+
+  it("keeps an out-of-lifecycle pinned root that anchors an in-lifecycle descendant", () => {
+    const state = buildPinnedSidebarState({
+      lifecycles: { includeActive: true, includeArchived: false },
+      threads: [
+        createThread({
+          id: "thr_pinned_archived",
+          pinnedAt: 1,
+          archivedAt: 5,
+        }),
+        createThread({
+          id: "thr_active_child",
+          parentThreadId: "thr_pinned_archived",
+        }),
+      ],
+    });
+    expect(rootIds(state)).toEqual(["thr_pinned_archived"]);
+  });
+
   it("orders children of pinned roots by recent status activity", () => {
     const state = buildPinnedSidebarState({
       threads: [

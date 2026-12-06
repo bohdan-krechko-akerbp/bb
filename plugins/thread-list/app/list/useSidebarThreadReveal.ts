@@ -240,9 +240,12 @@ function useSidebarThreadRevealCore({
   );
   const effectivePinnedThreadIds = useMemo(
     () =>
-      buildPinnedSidebarState({ includeHidden, threads })
-        .effectivePinnedThreadIds,
-    [includeHidden, threads],
+      buildPinnedSidebarState({
+        includeHidden,
+        lifecycles: lifecycleSelection,
+        threads,
+      }).effectivePinnedThreadIds,
+    [includeHidden, lifecycleSelection, threads],
   );
   const visibleThreadIds = useMemo(
     () =>

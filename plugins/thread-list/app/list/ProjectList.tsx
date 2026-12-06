@@ -449,6 +449,7 @@ function useGroupedModeThreadDnd({
   collapsedThreadIds,
   compareThreads,
   includeHidden = false,
+  lifecycles,
   onToggleThreadCollapsed,
   order,
   onOrderChange,
@@ -460,6 +461,7 @@ function useGroupedModeThreadDnd({
   collapsedThreadIds: Set<string>;
   compareThreads: ThreadComparator;
   includeHidden?: boolean;
+  lifecycles?: SidebarLifecycleSelection;
   onToggleThreadCollapsed: ToggleCollapsedId;
   order: readonly SidebarSectionId[];
   onOrderChange: (order: SidebarSectionId[]) => void;
@@ -493,6 +495,7 @@ function useGroupedModeThreadDnd({
   return useNestDropPreview({
     compareThreads,
     includeHidden,
+    lifecycles,
     pinnedRootNodes: pinned.pinnedRootNodes,
     sectionDnd: threadDnd,
     sections: EMPTY_SECTION_DEFINITIONS,
@@ -713,6 +716,7 @@ function ProjectModeSections({
     collapsedThreadIds,
     compareThreads,
     includeHidden: includeArchived,
+    lifecycles,
     onToggleThreadCollapsed,
     order,
     onOrderChange,
@@ -1124,12 +1128,13 @@ export function MachineModeSections({
       buildMachineThreadGroups(nonPinnedThreads, hosts).map((group) => ({
         key: group.key,
         label: group.label,
-        threadListState: {
-          status: "ready",
+        threads: group.threads,
+        threadListState: getProjectThreadListState({
+          status,
           threads: group.threads,
-        } satisfies ProjectThreadListState,
+        }),
       })),
-    [hosts, nonPinnedThreads],
+    [hosts, nonPinnedThreads, status],
   );
   const machineSectionIds = useMemo(
     () =>
@@ -1182,7 +1187,7 @@ export function MachineModeSections({
           section.key,
           buildSidebarEntitySectionId("machine", section.key),
           section.label,
-          section.threadListState.threads,
+          section.threads,
           compareThreads,
           groupThreadsByEnvironment,
           includeArchived,
@@ -1212,6 +1217,7 @@ export function MachineModeSections({
     collapsedThreadIds,
     compareThreads,
     includeHidden: includeArchived,
+    lifecycles,
     onToggleThreadCollapsed,
     order,
     onOrderChange,
@@ -1345,7 +1351,11 @@ export function MachineModeSections({
                 )}
                 actionsOpen={isSectionDisplayOptionsOpen(sectionId)}
                 actionsMobileAlways
-                collapsedThreads={section.threadListState.threads}
+                collapsedThreads={
+                  section.threadListState.status === "ready"
+                    ? section.threadListState.threads
+                    : EMPTY_THREAD_LIST
+                }
                 collapseControl={{
                   isCollapsed: collapsedMachineKeys.has(section.key),
                   onToggleCollapsed: () => toggleMachineCollapsed(section.key),
@@ -1702,9 +1712,10 @@ function ProjectListComponent({
       buildPinnedSidebarState({
         groupEnvironmentThreads: groupThreadsByEnvironment,
         includeHidden: includeArchived,
+        lifecycles: lifecycleSelection,
         threads,
       }),
-    [groupThreadsByEnvironment, includeArchived, threads],
+    [groupThreadsByEnvironment, includeArchived, lifecycleSelection, threads],
   );
   const pinnedRootThreads = useMemo(
     () => pinnedSidebarState.rootNodes.map((node) => node.thread),
