@@ -139,6 +139,14 @@ export function AppCommandProvider({ children }: { children: ReactNode }) {
       setIsShortcutHintModifierHeld(false);
     };
     const handleKeyDown = (event: KeyboardEvent) => {
+      if (
+        (event.ctrlKey && event.shiftKey) ||
+        (event.key === "Shift" && event.ctrlKey) ||
+        (event.key === "Control" && event.shiftKey)
+      ) {
+        clearModifierHold();
+        return;
+      }
       if (!isShortcutHintModifier(event.key)) {
         if (!shortcutHintModifierHeldRef.current) {
           clearModifierHold();
@@ -166,7 +174,14 @@ export function AppCommandProvider({ children }: { children: ReactNode }) {
       }, SHORTCUT_HINT_HOLD_DELAY_MS);
     };
     const handleKeyUp = (event: KeyboardEvent) => {
-      if (!event.ctrlKey && !(isMac && event.metaKey)) clearModifierHold();
+      const ctrlStillHeld = event.ctrlKey && event.key !== "Control";
+      const metaStillHeld = isMac && event.metaKey && event.key !== "Meta";
+      if (
+        (!ctrlStillHeld && !metaStillHeld) ||
+        (event.key === "Shift" && event.ctrlKey)
+      ) {
+        clearModifierHold();
+      }
     };
     const handleBlur = () => clearModifierHold();
 

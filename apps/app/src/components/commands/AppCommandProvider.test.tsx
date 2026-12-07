@@ -413,6 +413,72 @@ describe("AppCommandProvider", () => {
     vi.useRealTimers();
   });
 
+  it("clears revealed Control hints when Shift is pressed", () => {
+    vi.useFakeTimers();
+    renderProvider(<ModifierState />);
+
+    fireEvent.keyDown(window, { key: "Control", ctrlKey: true });
+    act(() => vi.advanceTimersByTime(700));
+    expect(screen.getByText("held")).toBeDefined();
+    fireEvent.keyDown(window, { key: "Shift", ctrlKey: true, shiftKey: true });
+    expect(screen.getByText("released")).toBeDefined();
+    act(() => vi.advanceTimersByTime(700));
+    expect(screen.getByText("released")).toBeDefined();
+    vi.useRealTimers();
+  });
+
+  it("clears revealed hints when a modifier keyup still reports that modifier", () => {
+    vi.useFakeTimers();
+    vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
+    renderProvider(<ModifierState />);
+
+    fireEvent.keyDown(window, { key: "Control", ctrlKey: true });
+    act(() => vi.advanceTimersByTime(700));
+    expect(screen.getByText("held")).toBeDefined();
+    fireEvent.keyUp(window, { key: "Control", ctrlKey: true });
+    expect(screen.getByText("released")).toBeDefined();
+    act(() => vi.advanceTimersByTime(700));
+    expect(screen.getByText("released")).toBeDefined();
+
+    fireEvent.keyDown(window, { key: "Meta", metaKey: true });
+    act(() => vi.advanceTimersByTime(700));
+    expect(screen.getByText("held")).toBeDefined();
+    fireEvent.keyUp(window, { key: "Meta", metaKey: true });
+    expect(screen.getByText("released")).toBeDefined();
+    act(() => vi.advanceTimersByTime(700));
+    expect(screen.getByText("released")).toBeDefined();
+    vi.useRealTimers();
+  });
+
+  it("clears revealed Control hints when Shift is released while Control is held", () => {
+    vi.useFakeTimers();
+    renderProvider(<ModifierState />);
+
+    fireEvent.keyDown(window, { key: "Control", ctrlKey: true });
+    act(() => vi.advanceTimersByTime(700));
+    expect(screen.getByText("held")).toBeDefined();
+    fireEvent.keyUp(window, { key: "Shift", ctrlKey: true });
+    expect(screen.getByText("released")).toBeDefined();
+    vi.useRealTimers();
+  });
+
+  it("keeps revealed Command hints through Shift on macOS", () => {
+    vi.useFakeTimers();
+    vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
+    renderProvider(<ModifierState />);
+
+    fireEvent.keyDown(window, { key: "Meta", metaKey: true });
+    act(() => vi.advanceTimersByTime(700));
+    expect(screen.getByText("held")).toBeDefined();
+    fireEvent.keyDown(window, { key: "Shift", metaKey: true, shiftKey: true });
+    expect(screen.getByText("held")).toBeDefined();
+    fireEvent.keyUp(window, { key: "Shift", metaKey: true });
+    expect(screen.getByText("held")).toBeDefined();
+    fireEvent.keyUp(window, { key: "Meta", metaKey: true });
+    expect(screen.getByText("released")).toBeDefined();
+    vi.useRealTimers();
+  });
+
   it("does not share shortcut-hint modifier state when keyboard hints are disabled", () => {
     vi.useFakeTimers();
     testState.showKeyboardHints = false;
