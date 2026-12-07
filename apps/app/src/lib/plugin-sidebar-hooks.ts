@@ -39,6 +39,7 @@ import { useHosts } from "@/hooks/queries/host-queries";
 import {
   useAllArchivedThreads,
   useSidebarParentAnchors,
+  useSidebarSnoozedSubtrees,
 } from "@/hooks/queries/thread-queries";
 import { useSidebarNavigation } from "@/hooks/queries/sidebar-navigation-query";
 import {
@@ -108,6 +109,61 @@ function selectThreadsWithLiveAncestors(
     }
   }
   return selected;
+}
+
+function isSnoozedSubtreeSeedCandidate(
+  thread: ThreadListEntry,
+  primary: ReadonlyMap<string, ThreadListEntry>,
+): boolean {
+  return (
+    thread.visibility === "hidden" &&
+    (thread.archivedAt !== null || !primary.has(thread.id))
+  );
+}
+
+function collectSnoozedSubtreeSeedIds(
+  selected: ReadonlyMap<string, ThreadListEntry>,
+  primary: ReadonlyMap<string, ThreadListEntry>,
+): readonly string[] {
+  const seedIds: string[] = [];
+  for (const thread of selected.values()) {
+    if (!isSnoozedSubtreeSeedCandidate(thread, primary)) continue;
+    const parent =
+      thread.parentThreadId === null
+        ? undefined
+        : selected.get(thread.parentThreadId);
+    if (parent !== undefined && isSnoozedSubtreeSeedCandidate(parent, primary))
+      continue;
+    seedIds.push(thread.id);
+  }
+  if (seedIds.length === 0) return EMPTY_PARENT_IDS;
+  return seedIds.sort();
+}
+
+function appendSnoozedSubtrees(
+  selected: ReadonlyMap<string, ThreadListEntry>,
+  subtreeRows: readonly ThreadListEntry[],
+  knownInMemory: ReadonlyMap<string, ThreadListEntry>,
+): ReadonlyMap<string, ThreadListEntry> {
+  if (subtreeRows.length === 0) return selected;
+  const childrenByParentId = new Map<string, ThreadListEntry[]>();
+  for (const row of subtreeRows) {
+    const parentId = getSidebarParentThreadId(row);
+    if (parentId === null) continue;
+    const siblings = childrenByParentId.get(parentId);
+    if (siblings === undefined) childrenByParentId.set(parentId, [row]);
+    else siblings.push(row);
+  }
+  const result = new Map(selected);
+  const queue = [...selected.keys()];
+  for (let index = 0; index < queue.length; index += 1) {
+    for (const child of childrenByParentId.get(queue[index]!) ?? []) {
+      if (result.has(child.id)) continue;
+      result.set(child.id, knownInMemory.get(child.id) ?? child);
+      queue.push(child.id);
+    }
+  }
+  return result;
 }
 
 const hostNamesByHosts = new WeakMap<
@@ -219,6 +275,41 @@ export function useSidebarThreads(
     anchorSelection.unresolvedParentIds.length > 0 &&
     (parentAnchors.data === undefined || parentAnchors.isPlaceholderData) &&
     !parentAnchors.isLoadingError;
+  const selected = useMemo(() => {
+    if (data === undefined) return EMPTY_ENTRY_MAP;
+    const availableAncestors = new Map<string, ThreadListEntry>();
+    for (const thread of parentAnchors.data ?? []) {
+      availableAncestors.set(thread.id, thread);
+    }
+    for (const [id, thread] of anchorSelection.knownInMemory) {
+      availableAncestors.set(id, thread);
+    }
+    return selectThreadsWithLiveAncestors(
+      anchorSelection.primary,
+      availableAncestors,
+    );
+  }, [anchorSelection, data, parentAnchors.data]);
+  const showSnoozedSubtrees = includeArchived && active;
+  const snoozedSeedIds = useMemo(
+    () =>
+      showSnoozedSubtrees
+        ? collectSnoozedSubtreeSeedIds(selected, anchorSelection.primary)
+        : EMPTY_PARENT_IDS,
+    [anchorSelection.primary, selected, showSnoozedSubtrees],
+  );
+  const snoozedSubtreesEnabled =
+    data !== undefined &&
+    showSnoozedSubtrees &&
+    archived.data !== undefined &&
+    !anchorsPending &&
+    snoozedSeedIds.length > 0;
+  const snoozedSubtrees = useSidebarSnoozedSubtrees(snoozedSeedIds, {
+    enabled: snoozedSubtreesEnabled,
+  });
+  const subtreesPending =
+    snoozedSubtreesEnabled &&
+    (snoozedSubtrees.data === undefined || snoozedSubtrees.isPlaceholderData) &&
+    !snoozedSubtrees.isLoadingError;
   const archiveState = useMemo<
     PluginSidebarThreadsState["experimental_archived"]
   >(
@@ -227,7 +318,9 @@ export function useSidebarThreads(
         ? {
             status: archived.isLoadingError
               ? "error"
-              : archived.data !== undefined && !anchorsPending
+              : archived.data !== undefined &&
+                  !anchorsPending &&
+                  !subtreesPending
                 ? "ready"
                 : "loading",
             hasNextPage: false,
@@ -241,6 +334,7 @@ export function useSidebarThreads(
       archived.data,
       archived.isLoadingError,
       anchorsPending,
+      subtreesPending,
       fetchNextPage,
     ],
   );
@@ -257,26 +351,22 @@ export function useSidebarThreads(
       };
     }
     const allProjects = [...data.projects, data.personalProject];
-    const availableAncestors = new Map<string, ThreadListEntry>();
-    for (const thread of parentAnchors.data ?? []) {
-      availableAncestors.set(thread.id, thread);
-    }
-    for (const [id, thread] of anchorSelection.knownInMemory) {
-      availableAncestors.set(id, thread);
-    }
-    const selected = selectThreadsWithLiveAncestors(
-      anchorSelection.primary,
-      availableAncestors,
-    );
+    const shown = snoozedSubtreesEnabled
+      ? appendSnoozedSubtrees(
+          selected,
+          snoozedSubtrees.data ?? [],
+          anchorSelection.knownInMemory,
+        )
+      : selected;
     return {
       experimental_archived: archiveState,
       status:
         !active && archiveState !== null
           ? archiveState.status
-          : anchorsPending
+          : anchorsPending || subtreesPending
             ? "loading"
             : "ready",
-      threads: [...selected.values()].map((thread) =>
+      threads: [...shown.values()].map((thread) =>
         toPluginSidebarThreadCached(thread, hostNamesById, titleResources),
       ),
       experimental_hosts: hosts ?? [],
@@ -298,8 +388,11 @@ export function useSidebarThreads(
     active,
     archiveState,
     anchorsPending,
-    anchorSelection,
-    parentAnchors.data,
+    subtreesPending,
+    anchorSelection.knownInMemory,
+    selected,
+    snoozedSubtreesEnabled,
+    snoozedSubtrees.data,
   ]);
 }
 

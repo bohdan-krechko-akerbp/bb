@@ -238,7 +238,7 @@ describe("buildPinnedSidebarState", () => {
     expect(rootIds(state)).toEqual(["a"]);
   });
 
-  it("includes hidden archived pinned threads only when includeHidden is set", () => {
+  it("includes hidden archived pinned threads and their snoozed live descendants only when includeHidden is set", () => {
     const threads = [
       createThread({
         id: "visible-root",
@@ -296,6 +296,7 @@ describe("buildPinnedSidebarState", () => {
     ]);
     expect(included.rootNodes[1]?.children).toMatchObject([
       { kind: "thread", node: { thread: { id: "hidden-root-child" } } },
+      { kind: "thread", node: { thread: { id: "hidden-active-root-child" } } },
     ]);
   });
 
@@ -329,5 +330,42 @@ describe("buildPinnedSidebarState", () => {
       "thread",
       "thread",
     ]);
+  });
+
+  it("leaves the pinned section unchanged by unpinned snoozed live rows", () => {
+    const pinned = [
+      createThread({ id: "pinned-root", pinnedAt: 1 }),
+      createThread({ id: "pinned-child", parentThreadId: "pinned-root" }),
+    ];
+    const snoozed = [
+      createThread({ id: "snoozed-parent", isHidden: true }),
+      createThread({
+        id: "snoozed-archived",
+        parentThreadId: "snoozed-parent",
+        isHidden: true,
+        archivedAt: 5,
+      }),
+      createThread({
+        id: "snoozed-live",
+        parentThreadId: "snoozed-parent",
+        isHidden: true,
+      }),
+    ];
+    const lifecycles = { includeActive: true, includeArchived: true };
+    const before = buildPinnedSidebarState({
+      includeHidden: true,
+      lifecycles,
+      threads: pinned,
+    });
+    const after = buildPinnedSidebarState({
+      includeHidden: true,
+      lifecycles,
+      threads: [...pinned, ...snoozed],
+    });
+    expect([...after.effectivePinnedThreadIds]).toEqual([
+      ...before.effectivePinnedThreadIds,
+    ]);
+    expect(rootIds(after)).toEqual(["pinned-root"]);
+    expect(after.rootItems).toEqual(before.rootItems);
   });
 });

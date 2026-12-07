@@ -13,6 +13,7 @@ import type { ThreadListEntry } from "@bb/domain";
 import {
   sidebarNavigationQueryKey,
   sidebarParentAnchorsQueryKey,
+  sidebarSnoozedSubtreesQueryKey,
   threadListQueryKey,
 } from "@/hooks/queries/query-keys";
 import { createQueryClientTestHarness } from "@/test/queryClientTestHarness";
@@ -25,6 +26,7 @@ import {
   writeCachedSidebarBootstrap,
 } from "./sidebar-bootstrap-cache";
 import { useSidebarThreadEntry } from "./sidebar-thread-entries";
+import { lookupCachedThread } from "./cached-thread";
 
 afterEach(() => {
   cleanup();
@@ -241,6 +243,31 @@ describe("sidebar thread entries", () => {
     );
     expect(screen.getByTestId(active.id).textContent).toBe("Active");
     expect(screen.getByTestId(archived.id).textContent).toBe("From archive");
+  });
+
+  it("resolves and tracks snoozed subtree rows like anchor rows", async () => {
+    const { queryClient, wrapper } = createQueryClientTestHarness();
+    const subtreeKey = sidebarSnoozedSubtreesQueryKey(["thr_snoozed_root"]);
+    const plan = makeThreadListEntry({
+      id: "thr_snoozed_plan",
+      title: "plan",
+      parentThreadId: "thr_snoozed_root",
+      visibility: "hidden",
+    });
+    queryClient.setQueryData(sidebarNavigationQueryKey(), navigation([]));
+    queryClient.setQueryData(subtreeKey, [plan]);
+    render(<Entry threadId={plan.id} />, { wrapper });
+    expect(screen.getByTestId(plan.id).textContent).toBe("plan");
+    expect(lookupCachedThread(queryClient, plan.id)).toEqual(plan);
+
+    const renamed = { ...plan, title: "plan (renamed)" };
+    await act(async () => {
+      queryClient.setQueryData(subtreeKey, [renamed]);
+    });
+    await waitFor(() =>
+      expect(screen.getByTestId(plan.id).textContent).toBe("plan (renamed)"),
+    );
+    expect(lookupCachedThread(queryClient, plan.id)).toEqual(renamed);
   });
 
   it("reads the cached bootstrap before the sidebar query has data", () => {

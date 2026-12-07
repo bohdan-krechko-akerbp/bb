@@ -594,6 +594,55 @@ function isDirectlyListedThread(
   return lifecycles.includeActive;
 }
 
+function includeWithAncestors(
+  thread: SidebarThread,
+  threadById: ReadonlyMap<string, SidebarThread>,
+  includedIds: Set<string>,
+): void {
+  includedIds.add(thread.id);
+  let parentId = thread.parentThreadId;
+  while (parentId !== null) {
+    if (includedIds.has(parentId)) break;
+    const parent = threadById.get(parentId);
+    if (parent === undefined) break;
+    includedIds.add(parent.id);
+    parentId = parent.parentThreadId;
+  }
+}
+
+function createShownHiddenAncestryResolver(
+  threadById: ReadonlyMap<string, SidebarThread>,
+  directlyShownIds: ReadonlySet<string>,
+): (threadId: string | null) => boolean {
+  const coveredById = new Map<string, boolean>();
+  return (threadId) => {
+    const path: string[] = [];
+    const visited = new Set<string>();
+    let currentId = threadId;
+    let covered = false;
+    while (currentId !== null) {
+      const cached = coveredById.get(currentId);
+      if (cached !== undefined) {
+        covered = cached;
+        break;
+      }
+      if (visited.has(currentId)) break;
+      visited.add(currentId);
+      const current = threadById.get(currentId);
+      if (current === undefined) break;
+      if (current.isHidden && directlyShownIds.has(current.id)) {
+        covered = true;
+        coveredById.set(current.id, true);
+        break;
+      }
+      path.push(current.id);
+      currentId = current.parentThreadId;
+    }
+    for (const id of path) coveredById.set(id, covered);
+    return covered;
+  };
+}
+
 export function selectSidebarVisibleThreads(
   allThreads: readonly SidebarThread[],
   includeHiddenArchived = false,
@@ -605,14 +654,23 @@ export function selectSidebarVisibleThreads(
     if (!isDirectlyListedThread(thread, includeHiddenArchived, lifecycles)) {
       continue;
     }
-    includedIds.add(thread.id);
-    let parentId = thread.parentThreadId;
-    while (parentId !== null) {
-      if (includedIds.has(parentId)) break;
-      const parent = threadById.get(parentId);
-      if (parent === undefined) break;
-      includedIds.add(parent.id);
-      parentId = parent.parentThreadId;
+    includeWithAncestors(thread, threadById, includedIds);
+  }
+  if (includeHiddenArchived && lifecycles?.includeActive !== false) {
+    const isUnderShownHiddenThread = createShownHiddenAncestryResolver(
+      threadById,
+      new Set(includedIds),
+    );
+    for (const thread of allThreads) {
+      if (
+        !thread.isHidden ||
+        thread.archivedAt !== null ||
+        includedIds.has(thread.id) ||
+        !isUnderShownHiddenThread(thread.parentThreadId)
+      ) {
+        continue;
+      }
+      includeWithAncestors(thread, threadById, includedIds);
     }
   }
   return allThreads.filter((thread) => includedIds.has(thread.id));
