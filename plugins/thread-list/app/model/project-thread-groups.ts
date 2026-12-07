@@ -61,7 +61,10 @@ export type ThreadComparator = ((
   compareItems?: ThreadItemComparator;
 };
 
-type SidebarProjectThreadShape = Pick<SidebarThread, "isHidden">;
+type SidebarProjectThreadShape = Pick<
+  SidebarThread,
+  "archivedAt" | "isHidden"
+>;
 
 interface BuildThreadNodeArgs {
   ancestorThreadIds: ReadonlySet<string>;
@@ -453,15 +456,34 @@ export function resolveSidebarProjectId(
   return createSidebarProjectIdResolver(threadById)(thread);
 }
 
+export interface SidebarLifecycleSelection {
+  includeActive: boolean;
+  includeArchived: boolean;
+}
+
+export function sidebarLifecycleSelection(
+  lifecycles: readonly ("active" | "archived")[],
+): SidebarLifecycleSelection {
+  return {
+    includeActive: lifecycles.includes("active"),
+    includeArchived: lifecycles.includes("archived"),
+  };
+}
+
 export function buildProjectThreadGroups(
   allProjectThreads: readonly SidebarThread[],
   compareThreads: ThreadComparator = compareStandardThreads,
   groupEnvironmentThreads = true,
+  includeHidden = false,
+  lifecycles?: SidebarLifecycleSelection,
 ): ProjectThreadItem[] {
   return buildThreadTreeItems(
     allProjectThreads,
     compareThreads,
     groupEnvironmentThreads,
+    false,
+    includeHidden,
+    lifecycles,
   );
 }
 
@@ -470,8 +492,14 @@ function buildThreadTreeItems(
   compareThreads: ThreadComparator,
   groupEnvironmentThreads: boolean,
   respectSections = false,
+  includeHidden = false,
+  lifecycles?: SidebarLifecycleSelection,
 ): ProjectThreadItem[] {
-  const projectThreads = allThreads.filter(isSidebarProjectThread);
+  const projectThreads = selectSidebarVisibleThreads(
+    allThreads,
+    includeHidden,
+    lifecycles,
+  );
   const projectThreadIds = new Set(projectThreads.map((thread) => thread.id));
   const childrenByParentId = new Map<string, SidebarThread[]>();
 
@@ -536,6 +564,8 @@ export function buildSectionThreadList(
   compareThreads: ThreadComparator = compareStandardThreads,
   sections: readonly SidebarSectionDefinition[] = [],
   groupEnvironmentThreads = false,
+  includeHidden = false,
+  lifecycles?: SidebarLifecycleSelection,
 ): ProjectThreadItem[] {
   return bucketIntoSections(
     buildThreadTreeItems(
@@ -543,6 +573,8 @@ export function buildSectionThreadList(
       compareThreads,
       groupEnvironmentThreads,
       true,
+      includeHidden,
+      lifecycles,
     ),
     CHRONOLOGICAL_CONTAINER_ID,
     compareThreads,
@@ -550,10 +582,48 @@ export function buildSectionThreadList(
   );
 }
 
+function isDirectlyListedThread(
+  thread: SidebarProjectThreadShape,
+  includeHiddenArchived: boolean,
+  lifecycles: SidebarLifecycleSelection | undefined,
+): boolean {
+  if (!isSidebarProjectThread(thread, includeHiddenArchived)) return false;
+  if (lifecycles === undefined) return true;
+  if (thread.archivedAt !== null) return lifecycles.includeArchived;
+  return lifecycles.includeActive;
+}
+
+export function selectSidebarVisibleThreads(
+  allThreads: readonly SidebarThread[],
+  includeHiddenArchived = false,
+  lifecycles?: SidebarLifecycleSelection,
+): SidebarThread[] {
+  const threadById = new Map(allThreads.map((thread) => [thread.id, thread]));
+  const includedIds = new Set<string>();
+  for (const thread of allThreads) {
+    if (!isDirectlyListedThread(thread, includeHiddenArchived, lifecycles)) {
+      continue;
+    }
+    includedIds.add(thread.id);
+    let parentId = thread.parentThreadId;
+    while (parentId !== null) {
+      if (includedIds.has(parentId)) break;
+      const parent = threadById.get(parentId);
+      if (parent === undefined) break;
+      includedIds.add(parent.id);
+      parentId = parent.parentThreadId;
+    }
+  }
+  return allThreads.filter((thread) => includedIds.has(thread.id));
+}
+
 export function isSidebarProjectThread(
   thread: SidebarProjectThreadShape,
+  includeHiddenArchived = false,
 ): boolean {
-  return !thread.isHidden;
+  return (
+    !thread.isHidden || (includeHiddenArchived && thread.archivedAt !== null)
+  );
 }
 
 function bucketEnvironmentThreadGroups(

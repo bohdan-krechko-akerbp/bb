@@ -5,6 +5,7 @@ import {
   getProjectThreadItemDescendants,
   type ProjectThreadItem,
   type ProjectThreadNode,
+  type SidebarLifecycleSelection,
   type SidebarSectionDefinition,
   type ThreadComparator,
 } from "../model/project-thread-groups.js";
@@ -14,6 +15,8 @@ interface ResolveNestPreviewBeforeKeyArgs {
   activeThread: SidebarThread;
   compareThreads: ThreadComparator | undefined;
   groupThreadsByEnvironment: boolean;
+  includeHidden?: boolean;
+  lifecycles?: SidebarLifecycleSelection;
   parentThreadId: string;
   pinnedRootNodes: readonly ProjectThreadNode[];
   sections: readonly SidebarSectionDefinition[];
@@ -79,6 +82,8 @@ export function resolveSidebarNestPreviewBeforeKey({
   activeThread,
   compareThreads,
   groupThreadsByEnvironment,
+  includeHidden = false,
+  lifecycles,
   parentThreadId,
   pinnedRootNodes,
   sections,
@@ -87,6 +92,8 @@ export function resolveSidebarNestPreviewBeforeKey({
   const pinnedItems = nodesToItems(pinnedRootNodes);
   if (findThreadNode(pinnedItems, parentThreadId)) {
     const projected = buildPinnedSidebarState({
+      includeHidden,
+      lifecycles,
       threads: withPatchedThread(getProjectThreadItemDescendants(pinnedItems), {
         ...activeThread,
         parentThreadId,
@@ -106,6 +113,7 @@ export function resolveSidebarNestPreviewBeforeKey({
     compareThreads,
     sections,
     groupThreadsByEnvironment,
+    includeHidden,
   );
   const parentNode = findThreadNode(projected, parentThreadId);
   return parentNode

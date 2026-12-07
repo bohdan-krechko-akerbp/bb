@@ -7,8 +7,8 @@ import { afterEach, describe, expect, it } from "vitest";
 import { ThreadTitleMentionResourcesProvider } from "@/components/thread/ThreadTitleMentions";
 import { createQueryClientTestHarness } from "@/test/queryClientTestHarness";
 import {
-  archivedThreadsListQueryKey,
   sidebarNavigationQueryKey,
+  threadListQueryKey,
 } from "@/hooks/queries/query-keys";
 import { PluginThreadTitle } from "./PluginThreadTitle";
 
@@ -73,18 +73,16 @@ describe("PluginThreadTitle", () => {
   });
   it("renders titles from cached archived threads", () => {
     const { wrapper, queryClient } = createQueryClientTestHarness();
-    queryClient.setQueryData(archivedThreadsListQueryKey({}), {
-      pageParams: [0],
-      pages: [
-        [
-          makeThreadListEntry({
-            id: "thr_archived",
-            title: "Archived investigation",
-            archivedAt: 42,
-          }),
-        ],
+    queryClient.setQueryData(
+      threadListQueryKey({ archived: true, includeHidden: true }),
+      [
+        makeThreadListEntry({
+          id: "thr_archived",
+          title: "Archived investigation",
+          archivedAt: 42,
+        }),
       ],
-    });
+    );
     render(
       <PluginThreadTitle threadId="thr_archived" />,
       { wrapper },

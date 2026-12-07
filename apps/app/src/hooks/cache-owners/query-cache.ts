@@ -20,6 +20,7 @@ import {
   ARCHIVED_THREADS_LIST_KIND,
   environmentFilePreviewQueryKeyPrefix,
   environmentQueryKey,
+  isSidebarParentAnchorsQueryKey,
   SIDEBAR_NAVIGATION_QUERY_KEY,
   sidebarNavigationQueryKey,
   THREADS_QUERY_KEY,
@@ -94,7 +95,13 @@ function isThreadListQueryFilters(
     return false;
   }
 
-  if (!("archived" in candidate) || typeof candidate.archived !== "boolean") {
+  const archived = "archived" in candidate ? candidate.archived : undefined;
+  const includeHidden =
+    "includeHidden" in candidate ? candidate.includeHidden : undefined;
+  if (typeof archived !== "boolean") {
+    return false;
+  }
+  if (includeHidden !== undefined && typeof includeHidden !== "boolean") {
     return false;
   }
   if (
@@ -176,7 +183,11 @@ function getArchivedThreadListFiltersFromQueryKey(
 }
 
 export function isArchivedThreadListQueryKey(queryKey: QueryKey): boolean {
-  return getArchivedThreadListFiltersFromQueryKey(queryKey) !== undefined;
+  if (getArchivedThreadListFiltersFromQueryKey(queryKey) !== undefined) {
+    return true;
+  }
+  const filters = getThreadListFiltersFromQueryKey(queryKey);
+  return filters?.archived === true;
 }
 
 export function getCachedThreadListQueryKeys(
@@ -188,7 +199,8 @@ export function getCachedThreadListQueryKeys(
   })) {
     if (
       getThreadListFiltersFromQueryKey(queryKey) !== undefined ||
-      getArchivedThreadListFiltersFromQueryKey(queryKey) !== undefined
+      getArchivedThreadListFiltersFromQueryKey(queryKey) !== undefined ||
+      isSidebarParentAnchorsQueryKey(queryKey)
     ) {
       queryKeys.push(queryKey);
     }
@@ -233,6 +245,11 @@ export function getCachedGlobalThreadListInvalidationQueryKeys({
   for (const [queryKey] of queryClient.getQueriesData({
     queryKey: threadsQueryKey(),
   })) {
+    if (isSidebarParentAnchorsQueryKey(queryKey)) {
+      queryKeys.push(queryKey);
+      continue;
+    }
+
     const archivedFilters = getArchivedThreadListFiltersFromQueryKey(queryKey);
     if (
       archivedFilters !== undefined &&
@@ -351,10 +368,10 @@ function threadMatchesListFilters(
   if (!filters) {
     return false;
   }
-  if (filters.archived && thread.archivedAt == null) {
+  if (filters.archived === true && thread.archivedAt == null) {
     return false;
   }
-  if (!filters.archived && thread.archivedAt != null) {
+  if (filters.archived === false && thread.archivedAt != null) {
     return false;
   }
   if (filters?.projectId && thread.projectId !== filters.projectId) {
@@ -384,10 +401,9 @@ function threadMatchesListFilters(
   ) {
     return false;
   }
-  if (thread.visibility === "hidden") {
+  if (thread.visibility === "hidden" && filters.includeHidden !== true) {
     return false;
   }
-
   return true;
 }
 

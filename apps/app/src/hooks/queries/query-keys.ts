@@ -1,3 +1,4 @@
+import type { QueryKey } from "@tanstack/react-query";
 import type {
   ThreadListFilters,
   ThreadSearchFilters,
@@ -92,7 +93,8 @@ export interface ThreadListQueryFilters {
   parentThreadId?: string;
   sourceThreadId?: string;
   originKind?: ThreadListFilters["originKind"];
-  archived: boolean;
+  archived?: boolean;
+  includeHidden?: boolean;
   limit?: number;
 }
 
@@ -109,6 +111,7 @@ export interface ArchivedThreadsListFilters {
 }
 
 export const ARCHIVED_THREADS_LIST_KIND = "archivedList";
+export const SIDEBAR_PARENT_ANCHORS_KIND = "sidebarParentAnchors";
 
 type HostsQueryKey =
   | readonly [typeof HOSTS_QUERY_KEY]
@@ -210,6 +213,15 @@ type ArchivedThreadsListQueryKey = readonly [
   typeof THREADS_QUERY_KEY,
   typeof ARCHIVED_THREADS_LIST_KIND,
   ArchivedThreadsListFilters,
+];
+type SidebarParentAnchorsQueryKeyPrefix = readonly [
+  typeof THREADS_QUERY_KEY,
+  typeof SIDEBAR_PARENT_ANCHORS_KIND,
+];
+type SidebarParentAnchorsQueryKey = readonly [
+  typeof THREADS_QUERY_KEY,
+  typeof SIDEBAR_PARENT_ANCHORS_KIND,
+  readonly string[],
 ];
 type DisabledThreadListQueryKey = readonly [
   typeof THREADS_DISABLED_QUERY_KEY,
@@ -715,6 +727,23 @@ export function archivedThreadsListQueryKey(
   filters: ArchivedThreadsListFilters,
 ): ArchivedThreadsListQueryKey {
   return [THREADS_QUERY_KEY, ARCHIVED_THREADS_LIST_KIND, filters];
+}
+
+export function sidebarParentAnchorsQueryKeyPrefix(): SidebarParentAnchorsQueryKeyPrefix {
+  return [THREADS_QUERY_KEY, SIDEBAR_PARENT_ANCHORS_KIND];
+}
+
+export function sidebarParentAnchorsQueryKey(
+  parentIds: readonly string[],
+): SidebarParentAnchorsQueryKey {
+  return [THREADS_QUERY_KEY, SIDEBAR_PARENT_ANCHORS_KIND, parentIds];
+}
+
+export function isSidebarParentAnchorsQueryKey(queryKey: QueryKey): boolean {
+  return (
+    queryKey[0] === THREADS_QUERY_KEY &&
+    queryKey[1] === SIDEBAR_PARENT_ANCHORS_KIND
+  );
 }
 
 export function disabledThreadListQueryKey(

@@ -1,6 +1,7 @@
 import type { SidebarThread } from "../model/sidebar-thread.js";
 import type {
   ProjectThreadNode,
+  SidebarLifecycleSelection,
   SidebarSectionDefinition,
   ThreadComparator,
 } from "../model/project-thread-groups.js";
@@ -11,6 +12,8 @@ import type { SectionThreadDndState } from "./useSectionThreadDnd.js";
 
 interface UseNestDropPreviewArgs {
   compareThreads: ThreadComparator | undefined;
+  includeHidden?: boolean;
+  lifecycles?: SidebarLifecycleSelection;
   pinnedRootNodes: readonly ProjectThreadNode[];
   sectionDnd: SectionThreadDndState | null;
   sections: readonly SidebarSectionDefinition[];
@@ -19,6 +22,8 @@ interface UseNestDropPreviewArgs {
 
 export function useNestDropPreview({
   compareThreads,
+  includeHidden = false,
+  lifecycles,
   pinnedRootNodes,
   sectionDnd,
   sections,
@@ -36,6 +41,8 @@ export function useNestDropPreview({
       activeThread,
       compareThreads,
       groupThreadsByEnvironment,
+      includeHidden,
+      lifecycles,
       parentThreadId: nestTarget.threadId,
       pinnedRootNodes,
       sections,

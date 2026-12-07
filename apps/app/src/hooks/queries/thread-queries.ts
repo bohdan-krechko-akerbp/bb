@@ -2,6 +2,7 @@ import { useThreadDefaultExecutionOptions } from "./thread-default-execution-opt
 import { useThreadQueuedMessages } from "./thread-panel-queries";
 import {
   infiniteQueryOptions,
+  keepPreviousData,
   queryOptions,
   useInfiniteQuery,
   useQuery,
@@ -23,6 +24,7 @@ import { useDebouncedValue } from "../useDebouncedValue";
 import {
   applyThreadTimelineDelta,
   isThreadTimelineDelta,
+  THREAD_LIST_MAX_IDS,
 } from "@bb/server-contract";
 import type { ThreadListFilters } from "@bb/client-core";
 import { sdk } from "@/lib/sdk";
@@ -55,6 +57,7 @@ import { REALTIME_OWNED_NO_FOCUS_QUERY_POLICY } from "./query-policies";
 import {
   archivedThreadsListQueryKey,
   disabledThreadListQueryKey,
+  sidebarParentAnchorsQueryKey,
   threadDetailBootstrapQueryKey,
   threadListQueryKey,
   threadPendingInteractionsQueryKey,
@@ -334,6 +337,95 @@ export function useArchivedThreads(
 ) {
   useThreadListRealtimeSubscription({ enabled: options?.enabled ?? true });
   return useInfiniteQuery(archivedThreadsQueryOptions(filters, options));
+}
+
+export function allArchivedThreadsQueryOptions(options?: QueryOptions) {
+  return queryOptions<ThreadListResponse>({
+    queryKey: threadListQueryKey({ archived: true, includeHidden: true }),
+    queryFn: ({ signal }) =>
+      sdk.threads.list({
+        archived: true,
+        includeHidden: true,
+        signal,
+      } as Parameters<typeof sdk.threads.list>[0]),
+    enabled: options?.enabled ?? true,
+    staleTime: THREAD_LIST_STALE_TIME_MS,
+  });
+}
+
+export function useAllArchivedThreads(options?: QueryOptions) {
+  useThreadListRealtimeSubscription({ enabled: options?.enabled ?? true });
+  return useQuery(allArchivedThreadsQueryOptions(options));
+}
+
+const SIDEBAR_PARENT_ANCHOR_HOP_CAP = 16;
+
+async function listSidebarParentAnchors(
+  parentIds: readonly string[],
+  signal: AbortSignal,
+): Promise<ThreadListResponse> {
+  const attemptedIds = new Set<string>();
+  const fetchedById = new Map<string, ThreadListEntry>();
+  let pendingIds = [...new Set(parentIds)];
+  for (
+    let hop = 0;
+    hop < SIDEBAR_PARENT_ANCHOR_HOP_CAP && pendingIds.length > 0;
+    hop += 1
+  ) {
+    for (const id of pendingIds) attemptedIds.add(id);
+    const nextPending: string[] = [];
+    const queued = new Set<string>();
+    for (
+      let index = 0;
+      index < pendingIds.length;
+      index += THREAD_LIST_MAX_IDS
+    ) {
+      const chunk = pendingIds.slice(index, index + THREAD_LIST_MAX_IDS);
+      const page = await sdk.threads.list({
+        threadIds: chunk,
+        includeHidden: true,
+        limit: THREAD_LIST_MAX_IDS,
+        signal,
+      });
+      for (const thread of page) {
+        fetchedById.set(thread.id, thread);
+        const parentId = thread.parentThreadId;
+        if (
+          parentId !== null &&
+          !attemptedIds.has(parentId) &&
+          !queued.has(parentId)
+        ) {
+          queued.add(parentId);
+          nextPending.push(parentId);
+        }
+      }
+    }
+    pendingIds = nextPending;
+  }
+  return [...fetchedById.values()];
+}
+
+export function sidebarParentAnchorsQueryOptions(
+  parentIds: readonly string[],
+  options?: QueryOptions,
+) {
+  const enabled = (options?.enabled ?? true) && parentIds.length > 0;
+  return queryOptions({
+    queryKey: sidebarParentAnchorsQueryKey(parentIds),
+    queryFn: ({ signal }) => listSidebarParentAnchors(parentIds, signal),
+    enabled,
+    placeholderData: keepPreviousData,
+    staleTime: THREAD_LIST_STALE_TIME_MS,
+  });
+}
+
+export function useSidebarParentAnchors(
+  parentIds: readonly string[],
+  options?: QueryOptions,
+) {
+  const enabled = (options?.enabled ?? true) && parentIds.length > 0;
+  useThreadListRealtimeSubscription({ enabled });
+  return useQuery(sidebarParentAnchorsQueryOptions(parentIds, options));
 }
 
 const LIST_EVERY_THREAD_PAGE_SIZE = 500;

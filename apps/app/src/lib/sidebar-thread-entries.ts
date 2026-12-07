@@ -3,7 +3,6 @@ import {
   hashKey,
   notifyManager,
   useQueryClient,
-  type InfiniteData,
   type QueryClient,
 } from "@tanstack/react-query";
 import type { ThreadListEntry } from "@bb/domain";
@@ -12,12 +11,14 @@ import type {
   ThreadListResponse,
 } from "@bb/server-contract";
 import {
-  archivedThreadsListQueryKey,
+  isSidebarParentAnchorsQueryKey,
   sidebarNavigationQueryKey,
+  sidebarParentAnchorsQueryKeyPrefix,
+  threadListQueryKey,
 } from "@/hooks/queries/query-keys";
 import { readCachedSidebarBootstrap } from "./sidebar-bootstrap-cache";
 
-type ArchivedThreadsData = InfiniteData<ThreadListResponse, number>;
+type ArchivedThreadsData = ThreadListResponse;
 type ThreadEntries = ReadonlyMap<string, ThreadListEntry>;
 
 export interface SidebarThreadEntriesStore {
@@ -48,30 +49,78 @@ export function threadEntryMapFor(
   return entries;
 }
 
-const mergedEntryMaps = new WeakMap<
+const archivedEntryMapByPayload = new WeakMap<
   ArchivedThreadsData,
+  ThreadEntries
+>();
+const layeredEntryMaps = new WeakMap<
+  ThreadEntries,
   WeakMap<ThreadEntries, ThreadEntries>
 >();
+const anchorEntriesByClient = new WeakMap<
+  QueryClient,
+  { sources: readonly ThreadListResponse[]; entries: ThreadEntries }
+>();
 
-function mergeArchivedEntries(
-  active: ThreadEntries,
+function archivedEntryMapFor(
   archived: ArchivedThreadsData | undefined,
 ): ThreadEntries {
-  if (archived === undefined) return active;
-  let maps = mergedEntryMaps.get(archived);
-  if (maps === undefined) {
-    maps = new WeakMap();
-    mergedEntryMaps.set(archived, maps);
-  }
-  const cached = maps.get(active);
+  if (archived === undefined) return EMPTY_ENTRIES;
+  const cached = archivedEntryMapByPayload.get(archived);
   if (cached !== undefined) return cached;
-  const merged = new Map([
-    ...archived.pages.flat().map((thread) => [thread.id, thread] as const),
-    ...active,
-  ]);
-  maps.set(active, merged);
+  const entries = new Map(
+    archived.map((thread) => [thread.id, thread] as const),
+  );
+  archivedEntryMapByPayload.set(archived, entries);
+  return entries;
+}
+
+function mergeEntryLayers(
+  lower: ThreadEntries,
+  higher: ThreadEntries,
+): ThreadEntries {
+  if (lower.size === 0) return higher;
+  if (higher.size === 0) return lower;
+  let byHigher = layeredEntryMaps.get(lower);
+  if (byHigher === undefined) {
+    byHigher = new WeakMap();
+    layeredEntryMaps.set(lower, byHigher);
+  }
+  const cached = byHigher.get(higher);
+  if (cached !== undefined) return cached;
+  const merged = new Map<string, ThreadListEntry>([...lower, ...higher]);
+  byHigher.set(higher, merged);
   return merged;
 }
+
+function readAnchorEntries(queryClient: QueryClient): ThreadEntries {
+  const sources: ThreadListResponse[] = [];
+  for (const [, data] of queryClient.getQueriesData<ThreadListResponse>({
+    queryKey: sidebarParentAnchorsQueryKeyPrefix(),
+  })) {
+    if (data !== undefined) sources.push(data);
+  }
+  const cached = anchorEntriesByClient.get(queryClient);
+  if (
+    cached !== undefined &&
+    cached.sources.length === sources.length &&
+    cached.sources.every((source, index) => source === sources[index])
+  ) {
+    return cached.entries;
+  }
+  const entries = new Map<string, ThreadListEntry>();
+  for (const source of sources) {
+    for (const thread of source) entries.set(thread.id, thread);
+  }
+  const stable = entries.size === 0 ? EMPTY_ENTRIES : entries;
+  anchorEntriesByClient.set(queryClient, { sources, entries: stable });
+  return stable;
+}
+
+const ARCHIVED_SIDEBAR_THREAD_LIST_KEY = threadListQueryKey({
+  archived: true,
+  includeHidden: true,
+});
 
 function readSidebarThreadEntries(queryClient: QueryClient): ThreadEntries {
   const navigation =
@@ -80,17 +129,22 @@ function readSidebarThreadEntries(queryClient: QueryClient): ThreadEntries {
     ) ??
     readCachedSidebarBootstrap() ??
     undefined;
-  return mergeArchivedEntries(
-    threadEntryMapFor(navigation),
-    queryClient.getQueryData<ArchivedThreadsData>(
-      archivedThreadsListQueryKey({}),
+  return mergeEntryLayers(
+    mergeEntryLayers(
+      readAnchorEntries(queryClient),
+      archivedEntryMapFor(
+        queryClient.getQueryData<ArchivedThreadsData>(
+          ARCHIVED_SIDEBAR_THREAD_LIST_KEY,
+        ),
+      ),
     ),
+    threadEntryMapFor(navigation),
   );
 }
 
 const SOURCE_QUERY_HASHES: ReadonlySet<string> = new Set([
   hashKey(sidebarNavigationQueryKey()),
-  hashKey(archivedThreadsListQueryKey({})),
+  hashKey(ARCHIVED_SIDEBAR_THREAD_LIST_KEY),
 ]);
 
 function createSidebarThreadEntriesStore(
@@ -125,7 +179,12 @@ function createSidebarThreadEntriesStore(
     if (unsubscribeSource !== null) return;
     published = readSidebarThreadEntries(queryClient);
     unsubscribeSource = queryClient.getQueryCache().subscribe((event) => {
-      if (SOURCE_QUERY_HASHES.has(event.query.queryHash)) syncFromSource();
+      if (
+        SOURCE_QUERY_HASHES.has(event.query.queryHash) ||
+        isSidebarParentAnchorsQueryKey(event.query.queryKey)
+      ) {
+        syncFromSource();
+      }
     });
   };
 
