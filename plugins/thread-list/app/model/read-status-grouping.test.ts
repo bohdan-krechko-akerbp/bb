@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { makeSidebarThread, type SidebarThreadOverrides } from "./fixtures.js";
 import {
+  buildProjectThreadGroups,
   buildSectionThreadList,
   compareStandardThreads,
   type ThreadComparator,
@@ -59,6 +60,67 @@ describe("groupComparatorByReadStatus with archived threads", () => {
       "archived-new-read",
       "archived-mid-read",
       "archived-old-unread",
+    ]);
+  });
+});
+
+describe("groupComparatorByReadStatus with snoozed live siblings", () => {
+  it("keeps archived siblings in archive order when unread live siblings sit between them", () => {
+    const threads = [
+      thread("parent", { isHidden: true, ...read }),
+      thread("archived-new", {
+        parentThreadId: "parent",
+        isHidden: true,
+        archivedAt: 300,
+        ...read,
+      }),
+      thread("live-unread", {
+        parentThreadId: "parent",
+        isHidden: true,
+        latestAttentionAt: 250,
+      }),
+      thread("archived-mid", {
+        parentThreadId: "parent",
+        isHidden: true,
+        archivedAt: 200,
+      }),
+      thread("live-read", {
+        parentThreadId: "parent",
+        isHidden: true,
+        latestAttentionAt: 150,
+        ...read,
+      }),
+      thread("archived-old", {
+        parentThreadId: "parent",
+        isHidden: true,
+        archivedAt: 100,
+        ...read,
+      }),
+    ];
+    const items = buildProjectThreadGroups(
+      threads,
+      groupComparatorByReadStatus(
+        compareStandardThreads,
+        createThreadUnreadPredicate(null),
+      ),
+      false,
+      true,
+      { includeActive: true, includeArchived: true },
+    );
+    const parent = items[0];
+    expect(items).toHaveLength(1);
+    expect(
+      parent?.kind === "thread"
+        ? parent.node.children.map((item) =>
+            item.kind === "thread" ? item.node.thread.id : "",
+          )
+        : [],
+    ).toEqual([
+      "archived-new",
+      "live-unread",
+      "archived-mid",
+      "live-read",
+      "archived-old",
     ]);
   });
 });
