@@ -35,6 +35,32 @@ describe("createThreadUnreadPredicate", () => {
     expect(isUnread(thread("child", { parentThreadId: "root" }))).toBe(false);
     expect(isUnread(thread("running", { status: "active" }))).toBe(false);
   });
+
+  it("never counts an archived thread as unread", () => {
+    const isUnread = createThreadUnreadPredicate(null);
+
+    expect(isUnread(thread("archived", { archivedAt: 50 }))).toBe(false);
+  });
+});
+
+describe("groupComparatorByReadStatus with archived threads", () => {
+  it("keeps archived rows in archive order even when an older one is unread", () => {
+    const threads = [
+      thread("archived-old-unread", { archivedAt: 100 }),
+      thread("archived-new-read", { archivedAt: 300, ...read }),
+      thread("archived-mid-read", { archivedAt: 200, ...read }),
+    ];
+    const compare = groupComparatorByReadStatus(
+      compareStandardThreads,
+      createThreadUnreadPredicate(null),
+    );
+
+    expect(threads.sort(compare).map(({ id }) => id)).toEqual([
+      "archived-new-read",
+      "archived-mid-read",
+      "archived-old-unread",
+    ]);
+  });
 });
 
 describe("groupComparatorByReadStatus", () => {
