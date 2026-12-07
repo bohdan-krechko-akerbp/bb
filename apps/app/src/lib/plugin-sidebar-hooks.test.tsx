@@ -968,12 +968,6 @@ describe("snoozed subtrees in the archived view", () => {
     expect(result.current.status).toBe("loading");
     expect(result.current.experimental_archived?.status).toBe("loading");
 
-    subtreeQuery.data = [tree.plan, tree.contribute];
-    subtreeQuery.isPlaceholderData = true;
-    rerender();
-    expect(result.current.status).toBe("loading");
-    expect(result.current.experimental_archived?.status).toBe("loading");
-
     subtreeQuery.data = [
       tree.plan,
       tree.explore,
@@ -996,6 +990,62 @@ describe("snoozed subtrees in the archived view", () => {
         tree.explore.id,
         tree.contribute.id,
         tree.grandchild.id,
+      ].sort(),
+    );
+  });
+
+  it("stays ready with the shown rows while a changed seed set refetches", () => {
+    const tree = snoozedTree();
+    const otherParent = makeThreadListEntry({
+      id: "thr_other_parent",
+      visibility: "hidden",
+      archivedAt: null,
+    });
+    const otherReview = makeThreadListEntry({
+      id: "thr_other_review",
+      parentThreadId: otherParent.id,
+      visibility: "hidden",
+      archivedAt: 5,
+    });
+    state.data = payload([]);
+    archiveQuery.data = [tree.review];
+    anchorQuery.data = [tree.parent];
+    subtreeQuery.data = [tree.plan, tree.contribute];
+    const statuses: string[] = [];
+    const { result, rerender } = renderHook(() => {
+      const value = useSidebarThreads({
+        experimental_lifecycles: ["active", "archived"],
+      });
+      statuses.push(
+        `${value.status}/${value.experimental_archived?.status ?? "none"}`,
+      );
+      return value;
+    });
+    expect(result.current.status).toBe("ready");
+    const readyIndex = statuses.length;
+
+    archiveQuery.data = [otherReview, tree.review];
+    anchorQuery.data = [otherParent, tree.parent];
+    subtreeQuery.isPlaceholderData = true;
+    rerender();
+
+    expect(subtreeHook).toHaveBeenLastCalledWith(
+      [otherParent.id, tree.parent.id],
+      expect.objectContaining({ enabled: true }),
+    );
+    expect(new Set(statuses.slice(readyIndex - 1))).toEqual(
+      new Set(["ready/ready"]),
+    );
+    expect(result.current.status).toBe("ready");
+    expect(result.current.experimental_archived?.status).toBe("ready");
+    expect(result.current.threads.map((thread) => thread.id).sort()).toEqual(
+      [
+        otherParent.id,
+        otherReview.id,
+        tree.parent.id,
+        tree.review.id,
+        tree.plan.id,
+        tree.contribute.id,
       ].sort(),
     );
   });

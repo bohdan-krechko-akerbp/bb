@@ -308,7 +308,7 @@ export function useSidebarThreads(
   });
   const subtreesPending =
     snoozedSubtreesEnabled &&
-    (snoozedSubtrees.data === undefined || snoozedSubtrees.isPlaceholderData) &&
+    snoozedSubtrees.data === undefined &&
     !snoozedSubtrees.isLoadingError;
   const archiveState = useMemo<
     PluginSidebarThreadsState["experimental_archived"]

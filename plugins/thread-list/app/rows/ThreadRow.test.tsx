@@ -1190,6 +1190,64 @@ describe("ThreadRow", () => {
     ).toBeNull();
   });
 
+  it("marks a hidden thread that is not archived and keeps Archive on its row", () => {
+    getDefaultStore().set(preferenceValueAtom("rowActions"), [
+      "bb--core/archive",
+    ]);
+    const { container } = renderThreadRow({
+      thread: createThread({ isHidden: true, parentThreadId: "thr_parent" }),
+    });
+
+    const marker = container.querySelector("[data-sidebar-thread-hidden]");
+    expect(marker?.getAttribute("aria-label")).toBe("Hidden, not archived");
+    expect(marker?.querySelector('[data-icon="EyeOff"]')).not.toBeNull();
+    expect(
+      marker?.closest("[data-sidebar-thread-trailing-indicator]"),
+    ).toBeNull();
+    expect(
+      container
+        .querySelector(".bb-thread-title")
+        ?.classList.contains("text-muted-foreground"),
+    ).toBe(true);
+    expect(screen.getByRole("button", { name: "Archive" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Unarchive" })).toBeNull();
+  });
+
+  it("shows Unarchive and no hidden marker on a hidden archived thread", () => {
+    const { container } = renderThreadRow({
+      thread: createThread({ isHidden: true, archivedAt: 1, isArchived: true }),
+      threadActions: hostThreadActions(),
+    });
+
+    expect(container.querySelector("[data-sidebar-thread-hidden]")).toBeNull();
+    expect(screen.getByRole("button", { name: "Unarchive" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Archive" })).toBeNull();
+  });
+
+  it("leaves a visible live thread unmarked", () => {
+    const { container } = renderThreadRow({});
+
+    expect(container.querySelector("[data-sidebar-thread-hidden]")).toBeNull();
+    expect(
+      container
+        .querySelector(".bb-thread-title")
+        ?.classList.contains("text-muted-foreground"),
+    ).toBe(false);
+  });
+
+  it("opens the thread when the hidden marker is clicked", () => {
+    const { container } = renderThreadRow({
+      thread: createThread({ isHidden: true }),
+    });
+    const link = screen.getByRole("link", { name: "Open Thread" });
+    const onLinkClick = vi.fn();
+    link.addEventListener("click", onLinkClick);
+
+    fireEvent.click(container.querySelector("[data-sidebar-thread-hidden]")!);
+
+    expect(onLinkClick).toHaveBeenCalledTimes(1);
+  });
+
   it("shows the needs-input indicator when the thread needs user input", () => {
     renderThreadRow({
       thread: createThread({ hasPendingInteraction: true }),
