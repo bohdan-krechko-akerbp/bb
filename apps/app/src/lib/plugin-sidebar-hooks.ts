@@ -91,6 +91,14 @@ function collectUnresolvedParentIds(
   return [...unresolved].sort();
 }
 
+function holdsEveryThread(
+  threads: readonly ThreadListEntry[],
+  threadIds: readonly string[],
+): boolean {
+  const held = new Set(threads.map((thread) => thread.id));
+  return threadIds.every((threadId) => held.has(threadId));
+}
+
 function selectThreadsWithLiveAncestors(
   primary: ReadonlyMap<string, ThreadListEntry>,
   availableAncestors: ReadonlyMap<string, ThreadListEntry>,
@@ -273,7 +281,12 @@ export function useSidebarThreads(
     includeArchived &&
     archived.data !== undefined &&
     anchorSelection.unresolvedParentIds.length > 0 &&
-    (parentAnchors.data === undefined || parentAnchors.isPlaceholderData) &&
+    (parentAnchors.data === undefined ||
+      (parentAnchors.isPlaceholderData &&
+        !holdsEveryThread(
+          parentAnchors.data,
+          anchorSelection.unresolvedParentIds,
+        ))) &&
     !parentAnchors.isLoadingError;
   const selected = useMemo(() => {
     if (data === undefined) return EMPTY_ENTRY_MAP;
