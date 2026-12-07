@@ -48,7 +48,6 @@ export function resolveHeldReadStatus(
 export function createThreadUnreadPredicate(
   held: HeldReadStatus | null,
 ): ThreadUnreadPredicate {
-  // Archived rows keep their archive order, so they are never hoisted as unread.
   return (thread) =>
     thread.archivedAt === null &&
     isUnreadDoneThread(
