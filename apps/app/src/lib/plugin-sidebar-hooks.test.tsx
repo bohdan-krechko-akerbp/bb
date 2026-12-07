@@ -661,6 +661,75 @@ describe("sidebar parent anchors", () => {
     );
   });
 
+  it("stays ready when an archived anchor leaves a shrunken parent set over placeholder data", () => {
+    const parentOne = makeThreadListEntry({
+      id: "thr_p1",
+      visibility: "hidden",
+      archivedAt: null,
+    });
+    const parentTwo = makeThreadListEntry({
+      id: "thr_p2",
+      visibility: "hidden",
+      archivedAt: null,
+    });
+    const childOne = makeThreadListEntry({
+      id: "thr_c1",
+      parentThreadId: parentOne.id,
+      visibility: "hidden",
+      archivedAt: 2,
+    });
+    const childTwo = makeThreadListEntry({
+      id: "thr_c2",
+      parentThreadId: parentTwo.id,
+      visibility: "hidden",
+      archivedAt: 3,
+    });
+    state.data = payload([]);
+    archiveQuery.data = [childOne, childTwo];
+    anchorQuery.data = [parentOne, parentTwo];
+    const statuses: string[] = [];
+    const { result, rerender } = renderHook(() => {
+      const value = useSidebarThreads({
+        experimental_lifecycles: ["active", "archived"],
+      });
+      statuses.push(
+        `${value.status}/${value.experimental_archived?.status ?? "none"}`,
+      );
+      return value;
+    });
+    expect(result.current.status).toBe("ready");
+    const readyIndex = statuses.length;
+
+    const archivedParentTwo = {
+      ...parentTwo,
+      visibility: "visible" as const,
+      archivedAt: 4,
+    };
+    archiveQuery.data = [
+      archivedParentTwo,
+      childOne,
+      { ...childTwo, visibility: "visible" as const },
+    ];
+    anchorQuery.isPlaceholderData = true;
+    rerender();
+
+    expect(anchorHook).toHaveBeenLastCalledWith(
+      [parentOne.id],
+      expect.objectContaining({ enabled: true }),
+    );
+    expect(new Set(statuses.slice(readyIndex - 1))).toEqual(
+      new Set(["ready/ready"]),
+    );
+    const rows = new Map(
+      result.current.threads.map((thread) => [thread.id, thread]),
+    );
+    expect([...rows.keys()].sort()).toEqual(
+      [childOne.id, childTwo.id, parentOne.id, parentTwo.id].sort(),
+    );
+    expect(rows.get(parentTwo.id)?.archivedAt).toBe(4);
+    expect(rows.get(parentTwo.id)?.isHidden).toBe(false);
+  });
+
   it("holds a combined view loading until an archived child's unloaded parent resolves", () => {
     const parent = makeThreadListEntry({
       id: "thr_parent",
@@ -922,20 +991,30 @@ describe("snoozed subtrees in the archived view", () => {
     ).toBe(true);
   });
 
-  it("keeps the subtree query off while the anchors are still placeholders", () => {
+  it("keeps the subtree query off while placeholder anchors miss a parent", () => {
     const tree = snoozedTree();
+    const previousAnchor = makeThreadListEntry({
+      id: "thr_previous_anchor",
+      visibility: "hidden",
+      archivedAt: null,
+    });
     state.data = payload([]);
     archiveQuery.data = [tree.review];
-    anchorQuery.data = [tree.parent];
+    anchorQuery.data = [previousAnchor];
     anchorQuery.isPlaceholderData = true;
     subtreeQuery.data = [tree.plan];
     const { result } = renderSidebar(["active", "archived"]);
 
-    expect(subtreeHook).toHaveBeenLastCalledWith(
+    expect(anchorHook).toHaveBeenLastCalledWith(
       [tree.parent.id],
+      expect.objectContaining({ enabled: true }),
+    );
+    expect(subtreeHook).toHaveBeenLastCalledWith(
+      expect.any(Array),
       expect.objectContaining({ enabled: false }),
     );
     expect(result.current.status).toBe("loading");
+    expect(result.current.experimental_archived?.status).toBe("loading");
     expect(
       result.current.threads.some((thread) => thread.id === tree.plan.id),
     ).toBe(false);
