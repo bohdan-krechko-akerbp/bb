@@ -189,6 +189,31 @@ describe("snoozed subtrees in each organization mode", () => {
   );
 
   it.each(MODES)(
+    "marks every snoozed row as hidden and never the archived one in %s mode",
+    async (mode) => {
+      renderSidebar({ mode, lifecycles: ["active", "archived"] });
+      await screen.findByRole("link", { name: "Open thr_grandchild" });
+
+      const hidden = renderedThreadIds().filter((threadId) => {
+        const row = document
+          .querySelector(`a[data-sidebar-thread-id="${threadId}"]`)
+          ?.closest("[data-sidebar-rename-row]");
+        return (
+          row?.querySelector(
+            '[data-sidebar-thread-hidden][aria-label="Hidden, not archived"]',
+          ) != null
+        );
+      });
+      expect(hidden.sort()).toEqual(
+        snoozedTree()
+          .filter((thread) => thread.archivedAt === null)
+          .map((thread) => thread.id)
+          .sort(),
+      );
+    },
+  );
+
+  it.each(MODES)(
     "renders no snoozed row in %s mode with Archived off",
     (mode) => {
       renderSidebar({ mode, lifecycles: ["active"] });

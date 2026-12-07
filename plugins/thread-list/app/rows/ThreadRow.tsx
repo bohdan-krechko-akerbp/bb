@@ -281,6 +281,7 @@ function ThreadTrailingIndicator({
 }
 
 const ARCHIVED_ROW_ACTION_KEYS = ["bb--core/archive"];
+const HIDDEN_ROW_LABEL = "Hidden, not archived";
 const CUSTOMIZE_ROW_ACTIONS_KEY = "thread-list/customizeRowActions";
 
 function renderThreadActionsTrigger(props: PluginThreadActionsTriggerProps) {
@@ -344,6 +345,8 @@ function ThreadRowComponent({
       : crossProjectName
         ? `In project ${crossProjectName}`
         : "In another project";
+  const hiddenLabel =
+    thread.isHidden && thread.archivedAt === null ? HIDDEN_ROW_LABEL : null;
   const handleRename = useCallback(
     async (nextTitle: string) => {
       await sdk.threads.update({ threadId: thread.id, title: nextTitle });
@@ -593,6 +596,7 @@ function ThreadRowComponent({
             className={cn(
               "pointer-events-none relative flex min-w-0 items-center self-stretch",
               ((crossProjectLabel === null &&
+                hiddenLabel === null &&
                 (!parentOptions || !hasChildren)) ||
                 isEditing) &&
                 "flex-1",
@@ -632,7 +636,9 @@ function ThreadRowComponent({
               <span
                 className={cn(
                   "bb-thread-title",
-                  crossProjectLabel !== null && "min-w-0 truncate",
+                  (crossProjectLabel !== null || hiddenLabel !== null) &&
+                    "min-w-0 truncate",
+                  hiddenLabel !== null && "text-muted-foreground",
                 )}
                 title={labelTitle}
                 onDoubleClick={startTitleEditing}
@@ -659,6 +665,26 @@ function ThreadRowComponent({
                 </span>
               </TooltipTrigger>
               <TooltipContent side="top">{crossProjectLabel}</TooltipContent>
+            </Tooltip>
+          ) : null}
+          {hiddenLabel !== null ? (
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <span
+                  data-sidebar-thread-hidden=""
+                  role="img"
+                  aria-label={hiddenLabel}
+                  className="relative z-[31] flex size-5 shrink-0 items-center justify-center text-muted-foreground"
+                  onClick={(event) => {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    rowLinkRef.current?.click();
+                  }}
+                >
+                  <Icon name="EyeOff" className="size-3.5" aria-hidden />
+                </span>
+              </TooltipTrigger>
+              <TooltipContent side="top">{hiddenLabel}</TooltipContent>
             </Tooltip>
           ) : null}
           {parentOptions && hasChildren ? (
