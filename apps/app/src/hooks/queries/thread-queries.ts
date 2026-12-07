@@ -24,6 +24,7 @@ import { useDebouncedValue } from "../useDebouncedValue";
 import {
   applyThreadTimelineDelta,
   isThreadTimelineDelta,
+  THREAD_DESCENDANTS_LIST_MAX_IDS,
   THREAD_LIST_MAX_IDS,
 } from "@bb/server-contract";
 import type { ThreadListFilters } from "@bb/client-core";
@@ -59,6 +60,7 @@ import {
   archivedThreadsListQueryKey,
   disabledThreadListQueryKey,
   sidebarParentAnchorsQueryKey,
+  sidebarSnoozedSubtreesQueryKey,
   threadDetailBootstrapQueryKey,
   threadListQueryKey,
   threadPendingInteractionsQueryKey,
@@ -427,6 +429,68 @@ export function useSidebarParentAnchors(
   const enabled = (options?.enabled ?? true) && parentIds.length > 0;
   useThreadListRealtimeSubscription({ enabled });
   return useQuery(sidebarParentAnchorsQueryOptions(parentIds, options));
+}
+
+async function listSidebarSnoozedSubtrees(
+  seedIds: readonly string[],
+  signal: AbortSignal,
+): Promise<ThreadListResponse> {
+  const seeds = [...new Set(seedIds)];
+  const seedSet = new Set(seeds);
+  const descendantIds = new Set<string>();
+  for (
+    let index = 0;
+    index < seeds.length;
+    index += THREAD_DESCENDANTS_LIST_MAX_IDS
+  ) {
+    const { threads } = await sdk.threads.experimental_listDescendants({
+      threadIds: seeds.slice(index, index + THREAD_DESCENDANTS_LIST_MAX_IDS),
+      includeHidden: true,
+      includeArchived: false,
+      signal,
+    });
+    for (const thread of threads) {
+      for (const id of thread.descendantIds) {
+        if (!seedSet.has(id)) descendantIds.add(id);
+      }
+    }
+  }
+  const pendingIds = [...descendantIds];
+  const fetchedById = new Map<string, ThreadListEntry>();
+  for (let index = 0; index < pendingIds.length; index += THREAD_LIST_MAX_IDS) {
+    const page = await sdk.threads.list({
+      threadIds: pendingIds.slice(index, index + THREAD_LIST_MAX_IDS),
+      includeHidden: true,
+      archived: false,
+      limit: THREAD_LIST_MAX_IDS,
+      signal,
+    });
+    for (const thread of page) fetchedById.set(thread.id, thread);
+  }
+  return [...fetchedById.values()];
+}
+
+export function sidebarSnoozedSubtreesQueryOptions(
+  seedIds: readonly string[],
+  options?: QueryOptions,
+) {
+  const enabled = (options?.enabled ?? true) && seedIds.length > 0;
+  return queryOptions({
+    queryKey: sidebarSnoozedSubtreesQueryKey(seedIds),
+    queryFn: ({ signal }) => listSidebarSnoozedSubtrees(seedIds, signal),
+    enabled,
+    placeholderData: keepPreviousData,
+    staleTime: THREAD_LIST_STALE_TIME_MS,
+  });
+}
+
+export function useSidebarSnoozedSubtrees(
+  seedIds: readonly string[],
+  options?: QueryOptions,
+) {
+  const enabled = (options?.enabled ?? true) && seedIds.length > 0;
+  useThreadListRealtimeSubscription({ enabled });
+  return useQuery(sidebarSnoozedSubtreesQueryOptions(seedIds, options));
 }
 
 const LIST_EVERY_THREAD_PAGE_SIZE = 500;

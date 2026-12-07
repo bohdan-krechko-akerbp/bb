@@ -89,6 +89,12 @@ const anchorQuery = vi.hoisted(() => ({
   isPlaceholderData: false,
 }));
 const anchorHook = vi.hoisted(() => vi.fn());
+const subtreeQuery = vi.hoisted(() => ({
+  data: [] as ThreadListEntry[] | undefined,
+  isLoadingError: false,
+  isPlaceholderData: false,
+}));
+const subtreeHook = vi.hoisted(() => vi.fn());
 vi.mock("@/hooks/queries/thread-queries", () => ({
   useAllArchivedThreads: (options: { enabled?: boolean }) => {
     archiveEnabled(options.enabled);
@@ -100,6 +106,13 @@ vi.mock("@/hooks/queries/thread-queries", () => ({
   ) => {
     anchorHook(parentIds, options);
     return anchorQuery;
+  },
+  useSidebarSnoozedSubtrees: (
+    seedIds: readonly string[],
+    options?: { enabled?: boolean },
+  ) => {
+    subtreeHook(seedIds, options);
+    return subtreeQuery;
   },
 }));
 
@@ -194,6 +207,9 @@ afterEach(() => {
   anchorQuery.data = undefined;
   anchorQuery.isLoadingError = false;
   anchorQuery.isPlaceholderData = false;
+  subtreeQuery.data = [];
+  subtreeQuery.isLoadingError = false;
+  subtreeQuery.isPlaceholderData = false;
   drafts.threadIds.clear();
   clearPluginThreadRowStatuses("plugin-a");
   environmentProviders.providers = undefined;
@@ -733,6 +749,321 @@ describe("sidebar parent anchors", () => {
       plain.id,
     ]);
     expect(result.current.threads[0]?.parentThreadId).toBeNull();
+  });
+});
+
+describe("snoozed subtrees in the archived view", () => {
+  function snoozedTree() {
+    const parent = makeThreadListEntry({
+      id: "thr_parent",
+      visibility: "hidden",
+      archivedAt: null,
+    });
+    const review = makeThreadListEntry({
+      id: "thr_review",
+      parentThreadId: parent.id,
+      visibility: "hidden",
+      archivedAt: 4,
+    });
+    const plan = makeThreadListEntry({
+      id: "thr_plan",
+      parentThreadId: parent.id,
+      visibility: "hidden",
+      archivedAt: null,
+    });
+    const explore = makeThreadListEntry({
+      id: "thr_explore",
+      parentThreadId: parent.id,
+      visibility: "hidden",
+      archivedAt: null,
+    });
+    const contribute = makeThreadListEntry({
+      id: "thr_contribute",
+      parentThreadId: parent.id,
+      visibility: "hidden",
+      archivedAt: null,
+    });
+    const grandchild = makeThreadListEntry({
+      id: "thr_grandchild",
+      parentThreadId: contribute.id,
+      visibility: "hidden",
+      archivedAt: null,
+    });
+    return { parent, review, plan, explore, contribute, grandchild };
+  }
+
+  function renderSidebar(lifecycles: ("active" | "archived")[]) {
+    return renderHook(
+      ({ lifecycles: current }: { lifecycles: ("active" | "archived")[] }) =>
+        useSidebarThreads({ experimental_lifecycles: current }),
+      { initialProps: { lifecycles } },
+    );
+  }
+
+  it("nests every live descendant of a snoozed parent exactly once", () => {
+    const tree = snoozedTree();
+    const active = makeThreadListEntry({ id: "thr_active", archivedAt: null });
+    state.data = payload([active]);
+    archiveQuery.data = [tree.review];
+    anchorQuery.data = [tree.parent];
+    subtreeQuery.data = [
+      tree.plan,
+      tree.explore,
+      tree.contribute,
+      tree.grandchild,
+    ];
+    const { result } = renderSidebar(["active", "archived"]);
+
+    expect(subtreeHook).toHaveBeenLastCalledWith(
+      [tree.parent.id],
+      expect.objectContaining({ enabled: true }),
+    );
+    expect(result.current.status).toBe("ready");
+    expect(result.current.experimental_archived?.status).toBe("ready");
+    const ids = result.current.threads.map((thread) => thread.id);
+    expect(ids.sort()).toEqual(
+      [
+        active.id,
+        tree.parent.id,
+        tree.review.id,
+        tree.plan.id,
+        tree.explore.id,
+        tree.contribute.id,
+        tree.grandchild.id,
+      ].sort(),
+    );
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(
+      result.current.threads.find((thread) => thread.id === tree.grandchild.id),
+    ).toMatchObject({ parentThreadId: tree.contribute.id, isHidden: true });
+  });
+
+  it("seeds only the topmost shown hidden rows", () => {
+    const tree = snoozedTree();
+    const visibleParent = makeThreadListEntry({
+      id: "thr_visible_parent",
+      archivedAt: null,
+    });
+    const hiddenUnderVisible = makeThreadListEntry({
+      id: "thr_hidden_under_visible",
+      parentThreadId: visibleParent.id,
+      visibility: "hidden",
+      archivedAt: 6,
+    });
+    const hiddenRoot = makeThreadListEntry({
+      id: "thr_hidden_root",
+      visibility: "hidden",
+      archivedAt: 5,
+    });
+    const hiddenFork = makeThreadListEntry({
+      id: "thr_hidden_fork",
+      parentThreadId: null,
+      originKind: "fork",
+      sourceThreadId: tree.parent.id,
+      visibility: "hidden",
+      archivedAt: 7,
+    });
+    const visibleArchived = makeThreadListEntry({
+      id: "thr_visible_archived",
+      archivedAt: 8,
+    });
+    const liveChild = makeThreadListEntry({
+      id: "thr_live_child",
+      parentThreadId: tree.parent.id,
+      archivedAt: null,
+    });
+    state.data = payload([visibleParent, liveChild]);
+    archiveQuery.data = [
+      tree.review,
+      hiddenUnderVisible,
+      hiddenRoot,
+      hiddenFork,
+      visibleArchived,
+    ];
+    anchorQuery.data = [tree.parent];
+    renderSidebar(["active", "archived"]);
+
+    expect(subtreeHook).toHaveBeenLastCalledWith(
+      [hiddenFork.id, hiddenRoot.id, hiddenUnderVisible.id, tree.parent.id],
+      expect.objectContaining({ enabled: true }),
+    );
+  });
+
+  it("never requests or adds snoozed rows with Archived off or in archived-only mode", () => {
+    const tree = snoozedTree();
+    const active = makeThreadListEntry({ id: "thr_active", archivedAt: null });
+    state.data = payload([active]);
+    archiveQuery.data = [tree.review];
+    anchorQuery.data = [tree.parent];
+    subtreeQuery.data = [tree.plan, tree.contribute, tree.grandchild];
+    const { result, rerender } = renderSidebar(["active"]);
+
+    expect(subtreeHook).toHaveBeenLastCalledWith(
+      [],
+      expect.objectContaining({ enabled: false }),
+    );
+    expect(result.current.status).toBe("ready");
+    expect(result.current.threads.map((thread) => thread.id)).toEqual([
+      active.id,
+    ]);
+
+    rerender({ lifecycles: ["archived"] });
+    expect(subtreeHook).toHaveBeenLastCalledWith(
+      [],
+      expect.objectContaining({ enabled: false }),
+    );
+    expect(result.current.experimental_archived?.status).toBe("ready");
+    expect(result.current.threads.map((thread) => thread.id)).toEqual([
+      tree.review.id,
+      tree.parent.id,
+    ]);
+    expect(
+      subtreeHook.mock.calls.every(([, options]) => !options.enabled),
+    ).toBe(true);
+  });
+
+  it("keeps the subtree query off while the anchors are still placeholders", () => {
+    const tree = snoozedTree();
+    state.data = payload([]);
+    archiveQuery.data = [tree.review];
+    anchorQuery.data = [tree.parent];
+    anchorQuery.isPlaceholderData = true;
+    subtreeQuery.data = [tree.plan];
+    const { result } = renderSidebar(["active", "archived"]);
+
+    expect(subtreeHook).toHaveBeenLastCalledWith(
+      [tree.parent.id],
+      expect.objectContaining({ enabled: false }),
+    );
+    expect(result.current.status).toBe("loading");
+    expect(
+      result.current.threads.some((thread) => thread.id === tree.plan.id),
+    ).toBe(false);
+  });
+
+  it("never reports ready before the snoozed descendants have loaded", () => {
+    const tree = snoozedTree();
+    state.data = payload([]);
+    archiveQuery.data = [tree.review];
+    anchorQuery.data = undefined;
+    subtreeQuery.data = undefined;
+    const statuses: string[] = [];
+    const { result, rerender } = renderHook(() => {
+      const value = useSidebarThreads({
+        experimental_lifecycles: ["active", "archived"],
+      });
+      statuses.push(
+        `${value.status}/${value.experimental_archived?.status ?? "none"}`,
+      );
+      return value;
+    });
+    expect(result.current.status).toBe("loading");
+
+    anchorQuery.data = [tree.parent];
+    rerender();
+    expect(subtreeHook).toHaveBeenLastCalledWith(
+      [tree.parent.id],
+      expect.objectContaining({ enabled: true }),
+    );
+    expect(result.current.status).toBe("loading");
+    expect(result.current.experimental_archived?.status).toBe("loading");
+
+    subtreeQuery.data = [tree.plan, tree.contribute];
+    subtreeQuery.isPlaceholderData = true;
+    rerender();
+    expect(result.current.status).toBe("loading");
+    expect(result.current.experimental_archived?.status).toBe("loading");
+
+    subtreeQuery.data = [
+      tree.plan,
+      tree.explore,
+      tree.contribute,
+      tree.grandchild,
+    ];
+    subtreeQuery.isPlaceholderData = false;
+    const readyIndex = statuses.length;
+    rerender();
+    expect(result.current.status).toBe("ready");
+    expect(result.current.experimental_archived?.status).toBe("ready");
+    expect(statuses.slice(0, readyIndex).some((s) => s.includes("ready"))).toBe(
+      false,
+    );
+    expect(result.current.threads.map((thread) => thread.id).sort()).toEqual(
+      [
+        tree.parent.id,
+        tree.review.id,
+        tree.plan.id,
+        tree.explore.id,
+        tree.contribute.id,
+        tree.grandchild.id,
+      ].sort(),
+    );
+  });
+
+  it("renders without the subtrees when the descendants request fails", () => {
+    const tree = snoozedTree();
+    state.data = payload([]);
+    archiveQuery.data = [tree.review];
+    anchorQuery.data = [tree.parent];
+    subtreeQuery.data = undefined;
+    subtreeQuery.isLoadingError = true;
+    const { result } = renderSidebar(["active", "archived"]);
+
+    expect(result.current.status).toBe("ready");
+    expect(result.current.experimental_archived?.status).toBe("ready");
+    expect(result.current.threads.map((thread) => thread.id)).toEqual([
+      tree.review.id,
+      tree.parent.id,
+    ]);
+  });
+
+  it("adds no orphan from stale subtree rows whose parent left the view", () => {
+    const tree = snoozedTree();
+    const stale = makeThreadListEntry({
+      id: "thr_stale",
+      parentThreadId: "thr_gone",
+      visibility: "hidden",
+      archivedAt: null,
+    });
+    const staleChild = makeThreadListEntry({
+      id: "thr_stale_child",
+      parentThreadId: stale.id,
+      visibility: "hidden",
+      archivedAt: null,
+    });
+    state.data = payload([]);
+    archiveQuery.data = [tree.review];
+    anchorQuery.data = [tree.parent];
+    subtreeQuery.data = [staleChild, stale, tree.plan];
+    const { result } = renderSidebar(["active", "archived"]);
+
+    expect(result.current.threads.map((thread) => thread.id).sort()).toEqual(
+      [tree.parent.id, tree.review.id, tree.plan.id].sort(),
+    );
+  });
+
+  it("keeps the navigation entry for a descendant the payload already lists", () => {
+    const tree = snoozedTree();
+    const liveChild = makeThreadListEntry({
+      id: "thr_live_child",
+      parentThreadId: tree.parent.id,
+      title: "From navigation",
+      archivedAt: null,
+    });
+    state.data = payload([liveChild]);
+    archiveQuery.data = [tree.review];
+    anchorQuery.data = [tree.parent];
+    subtreeQuery.data = [{ ...liveChild, title: "From subtree" }, tree.plan];
+    const { result } = renderSidebar(["active", "archived"]);
+
+    const rows = result.current.threads.filter(
+      (thread) => thread.id === liveChild.id,
+    );
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.title).toBe("From navigation");
+    expect(
+      result.current.threads.some((thread) => thread.id === tree.plan.id),
+    ).toBe(true);
   });
 });
 

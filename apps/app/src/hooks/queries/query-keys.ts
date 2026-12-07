@@ -112,6 +112,7 @@ export interface ArchivedThreadsListFilters {
 
 export const ARCHIVED_THREADS_LIST_KIND = "archivedList";
 export const SIDEBAR_PARENT_ANCHORS_KIND = "sidebarParentAnchors";
+export const SIDEBAR_SNOOZED_SUBTREES_KIND = "snoozedSubtrees";
 
 type HostsQueryKey =
   | readonly [typeof HOSTS_QUERY_KEY]
@@ -222,6 +223,12 @@ type SidebarParentAnchorsQueryKey = readonly [
   typeof THREADS_QUERY_KEY,
   typeof SIDEBAR_PARENT_ANCHORS_KIND,
   readonly string[],
+];
+type SidebarSnoozedSubtreesQueryKey = readonly [
+  typeof THREADS_QUERY_KEY,
+  typeof SIDEBAR_PARENT_ANCHORS_KIND,
+  readonly string[],
+  typeof SIDEBAR_SNOOZED_SUBTREES_KIND,
 ];
 type DisabledThreadListQueryKey = readonly [
   typeof THREADS_DISABLED_QUERY_KEY,
@@ -737,6 +744,17 @@ export function sidebarParentAnchorsQueryKey(
   parentIds: readonly string[],
 ): SidebarParentAnchorsQueryKey {
   return [THREADS_QUERY_KEY, SIDEBAR_PARENT_ANCHORS_KIND, parentIds];
+}
+
+export function sidebarSnoozedSubtreesQueryKey(
+  seedIds: readonly string[],
+): SidebarSnoozedSubtreesQueryKey {
+  return [
+    THREADS_QUERY_KEY,
+    SIDEBAR_PARENT_ANCHORS_KIND,
+    seedIds,
+    SIDEBAR_SNOOZED_SUBTREES_KIND,
+  ];
 }
 
 export function isSidebarParentAnchorsQueryKey(queryKey: QueryKey): boolean {
