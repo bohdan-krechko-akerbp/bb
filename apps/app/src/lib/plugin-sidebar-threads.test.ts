@@ -1,6 +1,9 @@
 import type { ThreadListEntry } from "@bb/domain";
 import { describe, expect, it } from "vitest";
-import { toPluginSidebarThread } from "./plugin-sidebar-threads";
+import {
+  toPluginSidebarThread,
+  toThreadStatusThread,
+} from "./plugin-sidebar-threads";
 import { makeThreadListEntry } from "@bb/test-helpers/domain-fixtures";
 
 function makeThread(overrides: Partial<ThreadListEntry> = {}): ThreadListEntry {
@@ -218,5 +221,54 @@ describe("toPluginSidebarThread", () => {
 
   it("reports no host when the thread has none", () => {
     expect(toPluginSidebarThread(makeThread()).host).toBeNull();
+  });
+
+  it("nests a fork with no real parent under its source thread", () => {
+    const mapped = toPluginSidebarThread(
+      makeThread({
+        parentThreadId: null,
+        originKind: "fork",
+        sourceThreadId: "thr_source",
+      }),
+    );
+    expect(mapped.parentThreadId).toBe("thr_source");
+    expect(mapped.sourceThreadId).toBe("thr_source");
+  });
+
+  it("keeps the real parent when a fork also has one", () => {
+    const mapped = toPluginSidebarThread(
+      makeThread({
+        parentThreadId: "thr_parent",
+        originKind: "fork",
+        sourceThreadId: "thr_source",
+      }),
+    );
+    expect(mapped.parentThreadId).toBe("thr_parent");
+  });
+
+  it("does not nest a non-fork that only carries a source link", () => {
+    const mapped = toPluginSidebarThread(
+      makeThread({
+        parentThreadId: null,
+        originKind: null,
+        sourceThreadId: "thr_source",
+      }),
+    );
+    expect(mapped.parentThreadId).toBeNull();
+  });
+
+  it("keeps a thread with no link fields as a root", () => {
+    expect(toPluginSidebarThread(makeThread()).parentThreadId).toBeNull();
+  });
+
+  it("keeps the real parent on the status thread the indicator reads", () => {
+    const real = toThreadStatusThread(
+      makeThread({
+        parentThreadId: null,
+        originKind: "fork",
+        sourceThreadId: "thr_source",
+      }),
+    );
+    expect(real.parentThreadId).toBeNull();
   });
 });

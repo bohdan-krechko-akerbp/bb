@@ -49,6 +49,7 @@ export function createThreadUnreadPredicate(
   held: HeldReadStatus | null,
 ): ThreadUnreadPredicate {
   return (thread) =>
+    thread.archivedAt === null &&
     isUnreadDoneThread(
       held !== null && thread.id === held.threadId
         ? { ...thread, isUnread: held.isUnread }

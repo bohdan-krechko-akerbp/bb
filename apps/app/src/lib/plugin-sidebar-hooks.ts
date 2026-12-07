@@ -48,6 +48,7 @@ import {
 } from "@/hooks/mutations/thread-state-mutations";
 import { useRouteNavigate } from "@/components/ui/app-route-anchor";
 import { toPluginSidebarThread } from "./plugin-sidebar-threads";
+import { getSidebarParentThreadId } from "./sidebar-parent-thread";
 import {
   useSidebarThreadEntries,
   useSidebarThreadEntriesStore,
@@ -73,7 +74,7 @@ function collectUnresolvedParentIds(
   const unresolved = new Set<string>();
   for (const thread of primary.values()) {
     const visited = new Set<string>([thread.id]);
-    let parentId = thread.parentThreadId;
+    let parentId = getSidebarParentThreadId(thread);
     while (parentId !== null) {
       if (visited.has(parentId)) break;
       visited.add(parentId);
@@ -82,7 +83,7 @@ function collectUnresolvedParentIds(
         unresolved.add(parentId);
         break;
       }
-      parentId = parent.parentThreadId;
+      parentId = getSidebarParentThreadId(parent);
     }
   }
   if (unresolved.size === 0) return EMPTY_PARENT_IDS;
@@ -96,14 +97,14 @@ function selectThreadsWithLiveAncestors(
   const selected = new Map(primary);
   for (const thread of primary.values()) {
     const visited = new Set<string>([thread.id]);
-    let parentId = thread.parentThreadId;
+    let parentId = getSidebarParentThreadId(thread);
     while (parentId !== null) {
       if (visited.has(parentId)) break;
       visited.add(parentId);
       const parent = availableAncestors.get(parentId);
       if (parent === undefined) break;
       selected.set(parent.id, parent);
-      parentId = parent.parentThreadId;
+      parentId = getSidebarParentThreadId(parent);
     }
   }
   return selected;

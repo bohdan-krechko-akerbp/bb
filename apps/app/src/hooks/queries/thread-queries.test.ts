@@ -699,6 +699,52 @@ describe("sidebarParentAnchorsQueryOptions", () => {
     ]);
   });
 
+  it("follows a fork hop to its source when the fork has no real parent", async () => {
+    const { queryClient } = createQueryClientTestHarness();
+    const fork = makeThreadListEntry({
+      id: "thr_fork",
+      parentThreadId: null,
+      originKind: "fork",
+      sourceThreadId: "thr_source",
+      visibility: "hidden",
+      archivedAt: 4,
+    });
+    const source = makeThreadListEntry({
+      id: "thr_source",
+      visibility: "hidden",
+      archivedAt: null,
+    });
+    const threads = new Map([
+      [fork.id, fork],
+      [source.id, source],
+    ]);
+    vi.mocked(sdk.threads.list).mockImplementation(async (args) => {
+      const ids = args?.threadIds ?? [];
+      return ids.flatMap((id) => {
+        const thread = threads.get(id);
+        return thread === undefined ? [] : [thread];
+      });
+    });
+    const observer = new QueryObserver(
+      queryClient,
+      sidebarParentAnchorsQueryOptions([fork.id]),
+    );
+    unsubscribes.push(observer.subscribe(() => {}));
+
+    await vi.waitFor(() => {
+      expect(
+        observer
+          .getCurrentResult()
+          .data?.map((thread) => thread.id)
+          .sort(),
+      ).toEqual(["thr_fork", "thr_source"]);
+    });
+    expect(sdk.threads.list).toHaveBeenCalledTimes(2);
+    expect(vi.mocked(sdk.threads.list).mock.calls[1]?.[0]?.threadIds).toEqual([
+      "thr_source",
+    ]);
+  });
+
   it("chunks parent ids at the list maximum", async () => {
     const { queryClient } = createQueryClientTestHarness();
     const parentIds = Array.from(

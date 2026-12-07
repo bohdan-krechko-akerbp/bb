@@ -97,6 +97,7 @@ function latestSortActivityAt(
   thread: SidebarThread,
   level: "root" | "child",
 ): number {
+  if (thread.archivedAt !== null) return thread.archivedAt;
   return level === "child"
     ? Math.max(thread.latestAttentionAt, thread.experimental_statusChangedAt)
     : thread.latestAttentionAt;

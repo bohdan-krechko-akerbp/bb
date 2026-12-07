@@ -13,6 +13,7 @@ import {
 } from "@/components/thread/ThreadTitleMentions";
 import { getThreadDisplayTitle } from "./thread-title";
 import { getThreadLocationPath } from "./route-paths";
+import { getSidebarParentThreadId } from "./sidebar-parent-thread";
 
 type PluginSidebarThreadActivityWithRetiredGoals =
   PluginSidebarThreadActivity & { goals: 0 };
@@ -53,6 +54,7 @@ export function toPluginSidebarThread(
 
   return {
     ...statusThread,
+    parentThreadId: getSidebarParentThreadId(entry),
     id: entry.id,
     projectId: entry.projectId,
     title: entry.title,
