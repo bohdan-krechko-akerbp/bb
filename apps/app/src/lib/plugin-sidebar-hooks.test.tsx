@@ -678,6 +678,62 @@ describe("sidebar parent anchors", () => {
       parent.id,
     ]);
   });
+
+  it("anchors an archived fork to its hidden source and maps the source as its display parent", () => {
+    const source = makeThreadListEntry({
+      id: "thr_source",
+      visibility: "hidden",
+      archivedAt: null,
+    });
+    const fork = makeThreadListEntry({
+      id: "thr_fork",
+      visibility: "hidden",
+      archivedAt: 5,
+      parentThreadId: null,
+      originKind: "fork",
+      sourceThreadId: source.id,
+      lifecycleOwnerThreadId: source.id,
+    });
+    state.data = payload([]);
+    archiveQuery.data = [fork];
+    anchorQuery.data = [source];
+    const { result } = renderHook(() =>
+      useSidebarThreads({ experimental_lifecycles: ["archived"] }),
+    );
+    expect(anchorHook).toHaveBeenLastCalledWith(
+      [source.id],
+      expect.objectContaining({ enabled: true }),
+    );
+    expect(result.current.threads.map((thread) => thread.id)).toEqual([
+      fork.id,
+      source.id,
+    ]);
+    expect(
+      result.current.threads.find((thread) => thread.id === fork.id)
+        ?.parentThreadId,
+    ).toBe(source.id);
+  });
+
+  it("requests no anchors for an archived thread with no links and keeps it a root", () => {
+    const plain = makeThreadListEntry({
+      id: "thr_plain",
+      visibility: "hidden",
+      archivedAt: 7,
+    });
+    state.data = payload([]);
+    archiveQuery.data = [plain];
+    const { result } = renderHook(() =>
+      useSidebarThreads({ experimental_lifecycles: ["archived"] }),
+    );
+    expect(anchorHook).toHaveBeenLastCalledWith(
+      [],
+      expect.objectContaining({ enabled: false }),
+    );
+    expect(result.current.threads.map((thread) => thread.id)).toEqual([
+      plain.id,
+    ]);
+    expect(result.current.threads[0]?.parentThreadId).toBeNull();
+  });
 });
 
 describe("useSidebarThreads sections", () => {

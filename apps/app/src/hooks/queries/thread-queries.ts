@@ -28,6 +28,7 @@ import {
 } from "@bb/server-contract";
 import type { ThreadListFilters } from "@bb/client-core";
 import { sdk } from "@/lib/sdk";
+import { getSidebarParentThreadId } from "@/lib/sidebar-parent-thread";
 import {
   useThreadDetailRealtimeSubscription,
   useThreadListRealtimeSubscription,
@@ -389,7 +390,7 @@ async function listSidebarParentAnchors(
       });
       for (const thread of page) {
         fetchedById.set(thread.id, thread);
-        const parentId = thread.parentThreadId;
+        const parentId = getSidebarParentThreadId(thread);
         if (
           parentId !== null &&
           !attemptedIds.has(parentId) &&

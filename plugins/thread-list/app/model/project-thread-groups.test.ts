@@ -119,6 +119,118 @@ function findNode(
   return null;
 }
 
+describe("archived threads under the updated sort", () => {
+  it("orders archived roots by archivedAt descending even when latestAttentionAt points the other way", () => {
+    const threads = [
+      createThread({
+        id: "resolve-429",
+        archivedAt: 100,
+        latestAttentionAt: 300,
+        createdAt: 1,
+      }),
+      createThread({
+        id: "install-cursor",
+        archivedAt: 200,
+        latestAttentionAt: 50,
+        createdAt: 2,
+      }),
+    ];
+
+    expect(
+      summarizeItems(buildProjectThreadGroups(threads, compareStandardThreads)),
+    ).toEqual(["install-cursor", "resolve-429"]);
+  });
+
+  it("orders archived children under an active parent by archivedAt, ignoring a larger statusChangedAt", () => {
+    const threads = [
+      createThread({ id: "parent", createdAt: 1, latestAttentionAt: 10 }),
+      createThread({
+        id: "archived-earlier",
+        parentThreadId: "parent",
+        archivedAt: 100,
+        latestAttentionAt: 5,
+        experimental_statusChangedAt: 900,
+        createdAt: 2,
+      }),
+      createThread({
+        id: "archived-later",
+        parentThreadId: "parent",
+        archivedAt: 200,
+        latestAttentionAt: 5,
+        experimental_statusChangedAt: 10,
+        createdAt: 3,
+      }),
+    ];
+
+    expect(
+      summarizeItems(buildProjectThreadGroups(threads, compareStandardThreads)),
+    ).toEqual([
+      {
+        id: "parent",
+        children: ["archived-later", "archived-earlier"],
+      },
+    ]);
+  });
+
+  it("interleaves archived roots by archive time and keeps live roots in their previous order", () => {
+    const threads = [
+      createThread({ id: "live-old", latestAttentionAt: 10, createdAt: 1 }),
+      createThread({ id: "live-new", latestAttentionAt: 30, createdAt: 2 }),
+      createThread({
+        id: "archived",
+        archivedAt: 20,
+        latestAttentionAt: 500,
+        createdAt: 3,
+      }),
+    ];
+
+    expect(
+      summarizeItems(buildProjectThreadGroups(threads, compareStandardThreads)),
+    ).toEqual(["live-new", "archived", "live-old"]);
+  });
+
+  it("breaks equal archivedAt ties by createdAt descending, then id", () => {
+    const threads = [
+      createThread({ id: "arch-a", archivedAt: 50, createdAt: 1 }),
+      createThread({ id: "arch-c", archivedAt: 50, createdAt: 3 }),
+      createThread({ id: "arch-b", archivedAt: 50, createdAt: 3 }),
+    ];
+
+    expect(
+      summarizeItems(buildProjectThreadGroups(threads, compareStandardThreads)),
+    ).toEqual(["arch-b", "arch-c", "arch-a"]);
+  });
+
+  it("keeps the created sort on createdAt for archived rows", () => {
+    const threads = [
+      createThread({ id: "older-created", archivedAt: 900, createdAt: 1 }),
+      createThread({ id: "newer-created", archivedAt: 100, createdAt: 2 }),
+    ];
+
+    expect(
+      summarizeItems(
+        buildProjectThreadGroups(threads, compareByCreatedAtDescending),
+      ),
+    ).toEqual(["newer-created", "older-created"]);
+  });
+
+  it("nests a fork under its source when the source is the mapped display parent", () => {
+    const threads = [
+      createThread({ id: "source", archivedAt: 10, createdAt: 1 }),
+      createThread({
+        id: "fork",
+        parentThreadId: "source",
+        archivedAt: 20,
+        createdAt: 2,
+      }),
+    ];
+
+    expect(
+      summarizeItems(buildProjectThreadGroups(threads, compareStandardThreads)),
+    ).toEqual([{ id: "source", children: ["fork"] }]);
+  });
+});
+
 describe("buildProjectThreadGroups", () => {
   it("orders completed children and grandchildren by status activity without moving roots", () => {
     const threads = [
@@ -921,18 +1033,18 @@ describe("section bucketing", () => {
         section: "chronological::sec_work",
         name: "Work",
         items: [
+          "visible-section",
           {
             id: "hidden-section",
             children: ["hidden-section-child"],
           },
-          "visible-section",
         ],
       },
-      "hidden-loose",
       {
         id: "visible-loose",
         children: ["hidden-loose-child"],
       },
+      "hidden-loose",
     ]);
   });
 
@@ -1263,10 +1375,9 @@ describe("sidebar anchor parents", () => {
         children: ["archived-child"],
       },
     ];
-    expect(selectSidebarVisibleThreads(threads, true).map((thread) => thread.id)).toEqual([
-      "hidden-parent",
-      "archived-child",
-    ]);
+    expect(
+      selectSidebarVisibleThreads(threads, true).map((thread) => thread.id),
+    ).toEqual(["hidden-parent", "archived-child"]);
     expect(
       summarizeItems(
         buildProjectThreadGroups(threads, compareStandardThreads, true, true),
@@ -1274,7 +1385,13 @@ describe("sidebar anchor parents", () => {
     ).toEqual(nested);
     expect(
       summarizeItems(
-        buildSectionThreadList(threads, compareStandardThreads, [], false, true),
+        buildSectionThreadList(
+          threads,
+          compareStandardThreads,
+          [],
+          false,
+          true,
+        ),
       ),
     ).toEqual(nested);
   });
@@ -1295,7 +1412,13 @@ describe("sidebar anchor parents", () => {
     ).toEqual([]);
     expect(
       summarizeItems(
-        buildSectionThreadList(threads, compareStandardThreads, [], false, true),
+        buildSectionThreadList(
+          threads,
+          compareStandardThreads,
+          [],
+          false,
+          true,
+        ),
       ),
     ).toEqual([]);
   });
@@ -1342,7 +1465,13 @@ describe("sidebar anchor parents", () => {
     ).toEqual(nested);
     expect(
       summarizeItems(
-        buildSectionThreadList(threads, compareStandardThreads, [], false, true),
+        buildSectionThreadList(
+          threads,
+          compareStandardThreads,
+          [],
+          false,
+          true,
+        ),
       ),
     ).toEqual(nested);
   });
@@ -1363,17 +1492,13 @@ describe("sidebar anchor parents", () => {
         latestAttentionAt: 20,
       }),
     ];
-    expect(
-      summarizeItems(buildProjectThreadGroups(threads)),
-    ).toEqual([
+    expect(summarizeItems(buildProjectThreadGroups(threads))).toEqual([
       {
         id: "hidden-parent",
         children: ["active-child"],
       },
     ]);
-    expect(
-      summarizeItems(buildSectionThreadList(threads)),
-    ).toEqual([
+    expect(summarizeItems(buildSectionThreadList(threads))).toEqual([
       {
         id: "hidden-parent",
         children: ["active-child"],
